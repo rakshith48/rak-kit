@@ -2,6 +2,10 @@
   import RakAuth
   import SwiftUI
 
+  #if os(iOS)
+    import RakAuthUI
+  #endif
+
   /// Who's signed in, and the emailed link's callback, on iPhone and Watch.
   public struct SampleRootView: View {
     let backend: SampleBackend
@@ -23,7 +27,13 @@
           .buttonStyle(.glass)
           .accessibilityIdentifier("sample.signOut")
         case .signedOut, .unavailable:
-          Text("Signed out").accessibilityIdentifier("sample.signedOut")
+          #if os(iOS)
+            RakSignInView(
+              auth: backend.auth, appName: "Sample", tagline: "Sign in to sync.",
+              describe: { $0.kind == .notInvited ? "Ask the owner to add you." : $0.message })
+          #else
+            Text("Sign in on your iPhone").accessibilityIdentifier("sample.signedOut")
+          #endif
         }
         if let error {
           Text(error.message).foregroundStyle(.red).accessibilityIdentifier("sample.error")

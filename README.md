@@ -7,6 +7,7 @@ every product. Public on purpose; nothing in it is secret, and apps keep their o
 | Product | What it is | Platforms |
 |---|---|---|
 | `RakAuth` | Headless Supabase Auth client: emailed code and link, Sign in with Apple, session store and restore, refresh, sign-out, closed sign-up. `DataClient` calls an app's own data project with the signed-in token. No SDK. | iOS 26, watchOS 26, macOS 26, Linux |
+| `RakAuthUI` | Optional native sign-in screen, `RakSignInView`, on iOS 26 system components | iOS 26 |
 | `RakAuthTesting` | `ScriptedTransport` (an in-memory Supabase Auth), `FakeAuth` clients, `TestInbox` for end-to-end tests | same |
 
 ## How an app adopts it
@@ -85,6 +86,23 @@ Apple alike. Map `AuthError.kind` to your app's own copy; `message` is a neutral
 The email template must include `{{ .Token }}` for the code. The OTP length must sit in
 `AuthConfig.otpDigits` (6 to 10 by default).
 
+Or use the ready-made screen (iOS):
+
+```swift
+import RakAuthUI
+
+RakSignInView(
+  auth: auth, appName: "My App", tagline: "Sign in to sync.", signInWithApple: true,
+  describe: { error in myCopy(for: error.kind) },      // optional: your words for each failure
+  onSignedIn: { session in dismiss() })               // also runs after the emailed link
+```
+
+It's a `Form` with the email or code field, the system Sign in with Apple button and a Liquid
+Glass primary button pinned above the keyboard; it takes the app's tint. Embed it in your own
+sheet or navigation. UI tests find it by identifier: `auth.signIn` (root), `auth.email`,
+`auth.sendCode`, `auth.code`, `auth.verify`, `auth.resend`, `auth.changeEmail`, `auth.apple`, `auth.error`.
+`onSignedIn` runs once, on the change from signed out to signed in while the screen shows.
+
 ### 4. Call your data
 
 ```swift
@@ -120,7 +138,7 @@ and every key and project ref.
 ## Layout
 
 ```
-Package.swift           products: RakAuth, RakAuthTesting
+Package.swift           products: RakAuth, RakAuthUI, RakAuthTesting
 Sources/ Tests/         the Swift products and their tests (Linux and macOS)
 Examples/Sample/        a stand-in adopter; CI builds it for iOS and watchOS
 server/                 auth config script, email templates, allowlist script (coming)

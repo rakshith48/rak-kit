@@ -14,6 +14,7 @@ let package = Package(
       name: "RakAuthSample",
       dependencies: [
         .product(name: "RakAuth", package: "rak-kit"),
+        .product(name: "RakAuthUI", package: "rak-kit"),
         .product(name: "RakAuthTesting", package: "rak-kit"),
       ])
   ]

@@ -32,7 +32,7 @@ public struct AuthLogger: Sendable {
     }
   #endif
 
-  func info(_ message: String) { sink(.info, message, nil) }
-  func warning(_ message: String, _ error: (any Error)? = nil) { sink(.warning, message, error) }
-  func error(_ message: String, _ error: (any Error)? = nil) { sink(.error, message, error) }
+  public func info(_ message: String) { sink(.info, message, nil) }
+  public func warning(_ message: String, _ error: (any Error)? = nil) { sink(.warning, message, error) }
+  public func error(_ message: String, _ error: (any Error)? = nil) { sink(.error, message, error) }
 }

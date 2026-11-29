@@ -6,6 +6,9 @@ MINOR may: every breaking MINOR has a **Breaking** entry with the exact migratio
 ## Unreleased
 
 ### Added
+- `RakAuthUI` (iOS): `RakSignInView`, a native sign-in screen (email, code or link, Sign in with
+  Apple) on system components with a Liquid Glass primary button, the app's tint and copy, and
+  stable accessibility identifiers.
 - `RakAuth`: `AuthClient` (emailed code and PKCE link, Sign in with Apple, password for test
   accounts behind `@_spi(Testing)`, single-flight refresh, sign-out that a late refresh can't
   undo, never creates accounts), `AuthConfig` (identity project separate from data project),

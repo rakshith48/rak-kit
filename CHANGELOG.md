@@ -3,6 +3,15 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.6.5 (2026-11-29)
+
+### Fixed
+- `server/auth/configure.ts`: Apple's client IDs are written as one comma-separated `external_apple_client_id`,
+  with `external_apple_additional_client_ids` empty. That is how the Management API stores them: 0.6.4's apply, which sent
+  the primary and additional IDs, read back as `com.rakshith.tempo,com.rakshith.grakreader` in the client ID. So every
+  dry run of the `grak` profile showed a change that was already live. `--capture` reads both fields. The identity
+  project now dry-runs with 0 changes.
+
 ## 0.6.4 (2026-11-29)
 
 ### Fixed

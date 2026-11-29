@@ -35,6 +35,7 @@ SUPABASE_ACCESS_TOKEN=$(token) deno run "${people[@]}" server/auth/people.ts add
 
 The API returns `smtp_pass` as a hash, so the script never compares or prints it; pass `SMTP_PASS` only when you mean to
 set it. A change to the SMTP host, port or login needs it, so a new login never goes out with the old password. Apple's
-provider takes the first bundle ID as its client ID and the rest as additional client IDs.
+bundle IDs are written comma-separated into the provider's client ID, with the additional client IDs empty: that is how
+the Management API stores the list, and a change sends both keys in one patch.
 
 Tests: `cd server && deno task check` (fmt, lint, type check, tests; no network).

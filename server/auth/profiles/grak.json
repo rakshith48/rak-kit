@@ -1,8 +1,8 @@
 {
   "name": "grak",
   "sender": {
-    "local": "grak",
-    "name": "GRak Reader"
+    "local": "sign-in",
+    "name": "Rak Apps"
   },
   "smtp": {
     "host": "smtp.mailgun.org",
@@ -33,8 +33,8 @@
   },
   "templates": {
     "magic_link": {
-      "subject": "Your sign-in link",
-      "file": "grak/magic_link.html"
+      "subject": "Your sign-in code",
+      "file": "neutral/magic_link.html"
     }
   }
 }

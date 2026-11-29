@@ -13,13 +13,14 @@
   "otpExpirySeconds": 3600,
   "emailsPerHour": 30,
   "disableSignup": true,
-  "siteURL": "https://tempo.rakramprakash.com",
+  "siteURL": "https://app.rakramprakash.com",
   "redirectURLs": [
-    "tempo://auth-callback"
+    "tempo://auth-callback",
+    "https://app.rakramprakash.com/account/**"
   ],
   "oauthServer": {
     "enabled": true,
-    "authorizationPath": "/oauth/consent",
+    "authorizationPath": "/account/tempo/oauth/consent",
     "dynamicRegistration": true
   },
   "apple": {

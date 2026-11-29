@@ -205,11 +205,14 @@ async function call(
         "MCP-Protocol-Version": UPSTREAM_PROTOCOL_VERSION,
       },
       body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(timeout),
     });
     const body = await response.text();
     log("upstream", { app: app.prefix, method, status: response.status, ms: Date.now() - started });
+    if (response.status >= 300 && response.status < 400) {
+      return { error: { message: `answered a redirect (${response.status}); the hub doesn't follow them` } };
+    }
     if (response.status === 401) return { error: { message: "refused the sign-in (401); reconnect this server" } };
     if (response.status === 403) return { error: { message: "refused this account or client (403)" } };
     const reply = readReply(response.headers.get("Content-Type") ?? "", body, id as JsonRpcId);

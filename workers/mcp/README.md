@@ -23,6 +23,14 @@ AI client ──OAuth (DCR, consent, token)──▶ identity project (Supabase 
   `tools/list` and its calls return a tool error that names it.
 - **CORS** is sent only to the AI-client origins in `deno/mcp/http.ts`.
 
+## Why the token passes through
+
+The MCP spec warns against passing a client's token on to other services. The hub does pass it on, because Rak runs
+every service involved: the identity project, the hub, and every app in `APPS`. The hub never adds an app at runtime,
+and it sends the token only to the URLs in `APPS` (`redirect: "error"`, so an app can't bounce the bearer elsewhere).
+Any OAuth client of the identity project that a person approved can call any listed app as that person. So each app must
+still enforce its own rules: row-level security, its own write caps, and refusing people it doesn't know.
+
 ## Configuration
 
 The registry and the issuer are deploy-time vars. They are never committed here, because this repo is public:

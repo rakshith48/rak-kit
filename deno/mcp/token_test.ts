@@ -165,13 +165,16 @@ Deno.test("a hung or failing JWKS fetch times out, waits out the cooldown and ke
   clock += 601;
   assertEquals((await verify(token)).sub, SUB, "a stale key still verifies when the refetch hangs");
   const other = await sign(await keypair("a9"), claims({ exp: NOW + 7200 }));
-  await refused(verify(other), "kid");
+  await refused(verify(other), "unavailable");
   mode = "down";
   clock += 31;
   const outage = await verify(other).then(() => null, (e) => e as TokenError);
   assertEquals([outage?.reason, outage?.transient], ["the issuer's keys are unavailable", true]);
   const before = calls;
-  for (let i = 0; i < 5; i++) await refused(verify(other), "kid");
+  for (let i = 0; i < 5; i++) {
+    const e = await verify(other).then(() => null, (e) => e as TokenError);
+    assertEquals(e?.transient, true, "an unknown kid stays a transient refusal while the keys are down");
+  }
   assertEquals(calls, before, "no refetch inside the cooldown after a failure");
 });
 

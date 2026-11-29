@@ -60,8 +60,9 @@ export const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 /** An app's tools as the hub lists them: prefixed names, the app named in title and description. */
 export function prefixTools(app: App, tools: Tool[]): Tool[] {
   return tools.flatMap((tool) => {
+    if (typeof tool?.name !== "string") return [];
     const name = `${app.prefix}_${tool.name}`;
-    if (typeof tool.name !== "string" || !TOOL_NAME.test(name)) return [];
+    if (!TOOL_NAME.test(name)) return [];
     return [{
       ...tool,
       name,
@@ -82,7 +83,10 @@ export function route(apps: App[], name: unknown): { app: App; tool: string } | 
 }
 
 /** Protocol versions the hub speaks; it answers in the client's version when it knows it. */
-export const PROTOCOL_VERSIONS = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"];
+export const PROTOCOL_VERSIONS = ["2026-07-28", "2025-11-25", "2025-06-18"];
+
+/** The version the hub speaks to every app, whatever the client chose: only tools/list and tools/call cross. */
+export const UPSTREAM_PROTOCOL_VERSION = "2025-11-25";
 
 export function initializeResult(apps: App[], requested: unknown) {
   return {

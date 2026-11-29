@@ -123,7 +123,7 @@ Deno.test("tools/list merges every app's tools under its prefix and leaves out a
   const token1 = seen[0].auth;
   assert(
     seen.every((s) => s.auth === token1 && s.version === "2025-11-25"),
-    "the caller's bearer and version go through",
+    "the caller's bearer and the hub's fixed version go through",
   );
 
   const down = hub({ grak: () => new Response("boom", { status: 502 }), tempo: tools(["get_stats"]) });
@@ -181,6 +181,21 @@ Deno.test("browser clients on allowed origins get CORS, 401s included; others do
     (await cors(req("OPTIONS", "https://evil.example"), env)).headers.get("Access-Control-Allow-Origin"),
     null,
   );
+});
+
+Deno.test("one app's malformed tool list doesn't take the others' tools down", async () => {
+  const { post } = hub({
+    grak: (b) => Response.json({ jsonrpc: "2.0", id: b.id, result: { tools: { not: "an array" } } }),
+    tempo: (b) => Response.json({ jsonrpc: "2.0", id: b.id, result: { tools: [null, 7, { name: "get_profile" }] } }),
+  });
+  const res = await post({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+  assertEquals(res.status, 200);
+  assertEquals((await res.json()).result.tools.map((t: { name: string }) => t.name), ["tempo_get_profile"]);
+});
+
+Deno.test("a JSON-RPC response from the client is accepted with 202", async () => {
+  const { post } = hub({});
+  assertEquals((await post({ jsonrpc: "2.0", id: 9, result: {} })).status, 202);
 });
 
 Deno.test("an identity outage is a 503, not a dead credential", async () => {

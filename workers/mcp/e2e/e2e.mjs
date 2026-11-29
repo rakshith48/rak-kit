@@ -82,7 +82,7 @@ const authorizationId = consentUrl.searchParams.get("authorization_id");
 check(
   "authorize redirects to the consent page",
   r1.status === 302 && !!authorizationId,
-  consentUrl.origin + consentUrl.pathname,
+  consentUrl.pathname,
 );
 const h = { apikey: IDENTITY_ANON_KEY, Authorization: "Bearer " + USER_TOKEN, "Content-Type": "application/json" };
 const details = await (await fetch(`${IDENTITY_URL}/auth/v1/oauth/authorizations/${authorizationId}`, { headers: h }))
@@ -98,7 +98,10 @@ check("one consent approves", cb.searchParams.get("state") === authUrl.searchPar
 const transport = new StreamableHTTPClientTransport(new URL(HUB_URL), { authProvider: provider });
 await transport.finishAuth(cb.searchParams);
 const claims = JSON.parse(Buffer.from(provider.store.tokens.access_token.split(".")[1], "base64url"));
-check("token exchanged", !!claims.client_id, `iss=${claims.iss} aud=${claims.aud}`);
+check(
+  "token exchanged, from the identity issuer, for an OAuth client",
+  claims.iss === `${IDENTITY_URL}/auth/v1` && !!claims.client_id,
+);
 client = new Client({ name: "hub-e2e", version: "1.0.0" });
 await client.connect(new StreamableHTTPClientTransport(new URL(HUB_URL), { authProvider: provider }));
 check("connected through the hub", true, JSON.stringify(client.getServerVersion()));
@@ -126,12 +129,13 @@ const grakRead = await call("grak_list_items", { section: "all", limit: 5 });
 const item = grakRead.data?.items?.[0];
 check("grak read: grak_list_items", !grakRead.isError && !!item, `${grakRead.data?.items?.length ?? 0} items`);
 const tempoRead = await call("tempo_get_profile");
-check("tempo read: tempo_get_profile", !tempoRead.isError, tempoRead.text.split("\n")[0].slice(0, 80));
+const why = (res) => (res.isError ? res.text.slice(0, 120) : "");
+check("tempo read: tempo_get_profile", !tempoRead.isError, why(tempoRead));
 const stamp = new Date().toISOString();
 const grakWrite = await call("grak_add_comment", { item_id: item.id, body: `hub e2e ${stamp}` });
-check("grak write: grak_add_comment", !grakWrite.isError, grakWrite.text.slice(0, 80));
+check("grak write: grak_add_comment", !grakWrite.isError, why(grakWrite));
 const tempoWrite = await call("tempo_log_body_measurement", { weight_kg: 70.5, idempotency_key: `hub-e2e-${stamp}` });
-check("tempo write: tempo_log_body_measurement", !tempoWrite.isError, tempoWrite.text.slice(0, 80));
+check("tempo write: tempo_log_body_measurement", !tempoWrite.isError, why(tempoWrite));
 const unknown = await client.callTool({ name: "nope_tool", arguments: {} }).then(() => null, (e) => e);
 check("an unknown prefix is a protocol error", !!unknown);
 

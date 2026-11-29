@@ -32,6 +32,7 @@ import {
   rpcError,
   type Tool,
   toolError,
+  UPSTREAM_PROTOCOL_VERSION,
 } from "./hub.ts";
 
 export interface Env {
@@ -74,6 +75,7 @@ export function createHandler(fetcher: Fetch = (input, init) => fetch(input, ini
 
   return async function handle(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
+    if (url.pathname === "/mcp/") url.pathname = "/mcp";
     const { config, verify } = setup(env);
     const resource = `${url.origin}/mcp`;
     const metadataUrl = `${url.origin}/.well-known/oauth-protected-resource/mcp`;
@@ -84,7 +86,7 @@ export function createHandler(fetcher: Fetch = (input, init) => fetch(input, ini
       return new Response(null, { status: 405, headers: { Allow: "GET, OPTIONS" } });
     }
     if (url.pathname === "/") {
-      return Response.json({ mcp: resource, apps: config.apps.map((a) => ({ prefix: a.prefix, name: a.name })) });
+      return Response.json({ mcp: resource });
     }
     if (url.pathname !== "/mcp") return Response.json({ error: "not found" }, { status: 404 });
     if (req.method !== "POST") {
@@ -109,6 +111,9 @@ export function createHandler(fetcher: Fetch = (input, init) => fetch(input, ini
       return unauthorized(metadataUrl, e.reason);
     }
 
+    if (Number(req.headers.get("Content-Length") ?? 0) > MAX_BODY_BYTES) {
+      return Response.json(rpcError(null, -32600, "request too large"), { status: 413 });
+    }
     const text = await req.text();
     if (text.length > MAX_BODY_BYTES) {
       return Response.json(rpcError(null, -32600, "request too large"), { status: 413 });
@@ -119,14 +124,16 @@ export function createHandler(fetcher: Fetch = (input, init) => fetch(input, ini
     } catch {
       return Response.json(rpcError(null, -32700, "parse error"), { status: 400 });
     }
+    if (!Array.isArray(message) && message?.jsonrpc === "2.0" && message.method === undefined) {
+      return new Response(null, { status: 202 });
+    }
     if (Array.isArray(message) || message?.jsonrpc !== "2.0" || typeof message.method !== "string") {
       return Response.json(rpcError(null, -32600, "send one JSON-RPC 2.0 message per request"), { status: 400 });
     }
     if (message.id === undefined || message.id === null) return new Response(null, { status: 202 });
     const id = message.id;
-    const version = req.headers.get("MCP-Protocol-Version");
     const upstream = (app: App, method: string, params: unknown, timeout: number) =>
-      call(fetcher, app, token, version, method, params, timeout);
+      call(fetcher, app, token, method, params, timeout);
 
     switch (message.method) {
       case "initialize":
@@ -136,19 +143,25 @@ export function createHandler(fetcher: Fetch = (input, init) => fetch(input, ini
       case "tools/list": {
         if (message.params?.cursor) return Response.json(ok(id, { tools: [] }));
         const lists = await Promise.all(config.apps.map(async (app) => {
-          const tools: Tool[] = [];
-          let cursor: unknown;
-          for (let page = 0; page < 5; page++) {
-            const reply = await upstream(app, "tools/list", cursor ? { cursor } : {}, LIST_TIMEOUT_MS);
-            const result = reply.result as { tools?: Tool[]; nextCursor?: unknown } | undefined;
-            if (!result?.tools) {
-              log("list_failed", { app: app.prefix, error: reply.error ?? "no tools" });
-              return [];
+          try {
+            const tools: Tool[] = [];
+            let cursor: unknown;
+            for (let page = 0; page < 5; page++) {
+              const reply = await upstream(app, "tools/list", cursor ? { cursor } : {}, LIST_TIMEOUT_MS);
+              const result = reply.result as { tools?: unknown; nextCursor?: unknown } | undefined;
+              if (!Array.isArray(result?.tools)) {
+                const error = (reply.error as { message?: unknown } | undefined)?.message;
+                log("list_failed", { app: app.prefix, error: String(error ?? "no tools").slice(0, 200) });
+                return [];
+              }
+              tools.push(...result.tools);
+              if (!(cursor = result.nextCursor)) break;
             }
-            tools.push(...result.tools);
-            if (!(cursor = result.nextCursor)) break;
+            return prefixTools(app, tools);
+          } catch (e) {
+            log("list_failed", { app: app.prefix, error: e instanceof Error ? e.name : "unknown" });
+            return [];
           }
-          return prefixTools(app, tools);
         }));
         return Response.json(ok(id, { tools: lists.flat() }));
       }
@@ -176,7 +189,6 @@ async function call(
   fetcher: Fetch,
   app: App,
   token: string,
-  version: string | null,
   method: string,
   params: unknown,
   timeout: number,
@@ -190,16 +202,16 @@ async function call(
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
-        ...(version ? { "MCP-Protocol-Version": version } : {}),
+        "MCP-Protocol-Version": UPSTREAM_PROTOCOL_VERSION,
       },
       body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+      redirect: "error",
       signal: AbortSignal.timeout(timeout),
     });
     const body = await response.text();
     log("upstream", { app: app.prefix, method, status: response.status, ms: Date.now() - started });
-    if (response.status === 401 || response.status === 403) {
-      return { error: { message: `refused the sign-in (${response.status}); reconnect this server` } };
-    }
+    if (response.status === 401) return { error: { message: "refused the sign-in (401); reconnect this server" } };
+    if (response.status === 403) return { error: { message: "refused this account or client (403)" } };
     const reply = readReply(response.headers.get("Content-Type") ?? "", body, id as JsonRpcId);
     if (!reply) return { error: { message: `answered ${response.status} without a result` } };
     return reply;
@@ -218,7 +230,10 @@ export function withCors(handle: (req: Request, env: Env) => Promise<Response>) 
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     const res = await handle(req, env);
     const out = new Response(res.body, res);
-    for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
+    for (const [k, v] of Object.entries(cors)) {
+      if (k === "Vary") out.headers.append(k, v);
+      else out.headers.set(k, v);
+    }
     return out;
   };
 }

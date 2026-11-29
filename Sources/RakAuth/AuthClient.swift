@@ -23,16 +23,23 @@ public actor AuthClient {
   /// overwrite the newer state.
   private var generation = 0
   private var watchers: [UUID: AsyncStream<AuthSession?>.Continuation] = [:]
+  private let admit: (@Sendable (AuthSession) async throws -> Void)?
 
+  /// `admit` checks every new sign-in before it counts, for an app with its own allow-list (say,
+  /// the data project must have this person). It runs before the session is stored or
+  /// published, so nothing sees a refused one; a throw revokes the session on the server (best
+  /// effort) and is rethrown from the sign-in call. Refreshes and `linkApple` don't run it.
   public init(
     config: AuthConfig, store: any SessionStore, transport: any HTTPTransport = URLSessionTransport(),
-    logger: AuthLogger = .none, now: @escaping @Sendable () -> Date = { Date() }
+    logger: AuthLogger = .none, now: @escaping @Sendable () -> Date = { Date() },
+    admit: (@Sendable (AuthSession) async throws -> Void)? = nil
   ) {
     self.config = config
     self.store = store
     self.transport = transport
     self.logger = logger
     self.now = now
+    self.admit = admit
   }
 
   // MARK: Session
@@ -282,6 +289,17 @@ public actor AuthClient {
       expiresAt: token.expires_at.map { Date(timeIntervalSince1970: $0) }
         ?? now().addingTimeInterval(token.expires_in ?? 3_600),
       userId: token.user.id, email: token.user.email, providers: token.user.app_metadata?.providers)
+    if started == nil, let admit {
+      let before = generation
+      do { try await admit(session) } catch {
+        logger.warning("sign-in refused by the app", error)
+        _ = try? await post(
+          "logout", query: [URLQueryItem(name: "scope", value: "local")], body: [:], bearer: session.accessToken)
+        throw error
+      }
+      // a sign-out or another sign-in while the check ran wins
+      guard before == generation else { throw AuthError(.signedOut) }
+    }
     if let started {
       // a refresh or a link belongs to the session it started from
       guard started == generation else { throw AuthError(.signedOut) }

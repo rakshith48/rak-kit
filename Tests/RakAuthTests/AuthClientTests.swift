@@ -158,6 +158,46 @@ import Testing
     #expect(server.requests.map { $0.query["grant_type"] ?? $0.path } == ["refresh_token", "id_token"])
   }
 
+  struct NotHere: Error {}
+
+  @Test func aSignInTheAppRefusesIsNeverStoredOrSeen() async throws {
+    let store = InMemorySessionStore()
+    let checked = Mutex<[UUID]>([])
+    let auth = AuthClient(
+      config: FakeAuth.config(), store: store, transport: server,
+      admit: { session in
+        checked.withLock { $0.append(session.userId) }
+        throw NotHere()
+      })
+    var states = await auth.sessionChanges().makeAsyncIterator()
+    #expect(await states.next() == .some(nil))
+    try await auth.sendCode(to: "person@example.test")
+    let code = try #require(server.lastCode(for: "person@example.test"))
+    await #expect(throws: NotHere.self) { try await auth.verify(code: code, email: "person@example.test") }
+    #expect(checked.withLock { $0.count } == 1)
+    #expect(await auth.currentSession() == nil)
+    #expect(try store.load() == nil)
+    #expect(server.requests.last?.path == "/auth/v1/logout", "the refused session is revoked")
+    let next = Task { await states.next() }
+    try await Task.sleep(for: .milliseconds(100))
+    next.cancel()
+    #expect(await next.value == nil, "no watcher saw a session")
+  }
+
+  @Test func anAdmittedSignInCountsAndRefreshesSkipTheCheck() async throws {
+    let checks = Mutex(0)
+    server.expiresIn = 30
+    let auth = AuthClient(
+      config: FakeAuth.config(), store: InMemorySessionStore(), transport: server,
+      admit: { _ in checks.withLock { $0 += 1 } })
+    try await auth.sendCode(to: "person@example.test")
+    let code = try #require(server.lastCode(for: "person@example.test"))
+    try await auth.verify(code: code, email: "person@example.test")
+    _ = try await auth.validSession(forceRefresh: true)
+    #expect(await auth.currentSession() != nil)
+    #expect(checks.withLock { $0 } == 1)
+  }
+
   @Test func linkingNeedsASignedInAccount() async throws {
     let error = await #expect(throws: AuthError.self) { try await client().linkApple(idToken: "x", nonce: "raw") }
     #expect(error?.kind == .signedOut)

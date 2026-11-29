@@ -133,7 +133,7 @@ Deno.test("Apple off with no client IDs sets only the switch; Apple on needs one
   );
 });
 
-Deno.test("a new Apple bundle ID is sent together with the primary client ID", () => {
+Deno.test("a new Apple bundle ID, or the split shape 0.6.3 wrote, sends the whole list in the client ID", () => {
   const desired = desiredConfig(profile, { senderDomain: "mail.example.test" }, read);
   const added = diff({ ...desired, external_apple_client_id: "com.example.demo" }, desired);
   assertEquals(patchBody(desired, added), {

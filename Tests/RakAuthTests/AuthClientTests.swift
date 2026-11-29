@@ -3,6 +3,10 @@ import Foundation
 import RakAuthTesting
 import Testing
 
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
 @Suite struct AuthClientTests {
   let server = ScriptedTransport(people: [.init(email: "person@example.test", appleSubject: "apple-subject")])
 

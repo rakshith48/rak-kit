@@ -63,8 +63,10 @@ export function desiredConfig(profile: Profile, options: Options, readTemplate: 
     const [primary, ...more] = profile.apple.clientIds;
     if (profile.apple.enabled && !primary) throw new Error("Apple sign-in needs at least one client ID");
     config.external_apple_enabled = profile.apple.enabled;
-    if (primary) config.external_apple_client_id = primary;
-    if (more.length) config.external_apple_additional_client_ids = more.join(",");
+    if (primary) {
+      config.external_apple_client_id = primary;
+      config.external_apple_additional_client_ids = more.length ? more.join(",") : null;
+    }
   }
   for (const [name, template] of Object.entries(profile.templates)) {
     if (!template) continue;

@@ -5,7 +5,7 @@
 // sign-up, and then anyone can create an account there.
 //
 //   SUPABASE_ACCESS_TOKEN=… RAK_AUTH_PROJECTS="grak=<ref>,tempo=<ref>" \
-//   deno run --allow-net=api.supabase.com,.supabase.co --allow-env=SUPABASE_ACCESS_TOKEN,RAK_AUTH_PROJECTS \
+//   deno run '--allow-net=api.supabase.com,*.supabase.co' --allow-env=SUPABASE_ACCESS_TOKEN,RAK_AUTH_PROJECTS \
 //     server/auth/people.ts <command> [--identity grak] [--apps tempo,…]
 //
 //   list                         who exists where, and whether the ids match (read-only)

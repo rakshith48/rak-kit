@@ -103,6 +103,16 @@ Deno.test("Apple off with no client IDs sets only the switch; Apple on needs one
   assertThrows(() =>
     desiredConfig({ ...profile, apple: { enabled: true, clientIds: [] } }, { senderDomain: "mail.example.test" }, read)
   );
+  const one = desiredConfig(
+    { ...profile, apple: { enabled: true, clientIds: ["com.example.demo"] } },
+    { senderDomain: "mail.example.test" },
+    read,
+  );
+  assertEquals(
+    patchBody(one, diff({ ...one, external_apple_additional_client_ids: "com.example.other" }, one)),
+    { external_apple_additional_client_ids: null },
+    "dropping a bundle ID clears it",
+  );
 });
 
 Deno.test("capturing a project round-trips to an empty diff", () => {

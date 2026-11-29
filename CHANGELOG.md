@@ -3,6 +3,17 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.4.1 (2026-11-29)
+
+### Changed
+- `grak` auth profile (the identity project for every app): the sign-in email is app-neutral.
+  It comes from "Rak Apps" at `sign-in@<sender domain>` with the subject "Your sign-in code",
+  and uses `templates/neutral/magic_link.html`: the code first, then the link, with the app
+  named from the request's redirect.
+- `workers/mcp/e2e`: auth finishes on the transport that discovered the server, so the harness
+  also runs against an app's own endpoint. Optional `DIRECT_URLS` checks each app's endpoint with
+  the hub client's token.
+
 ## 0.4.0 (2026-11-29)
 
 ### Added

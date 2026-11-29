@@ -23,7 +23,7 @@ import Testing
     #expect(request.host == "data.example.test")
     #expect(request.headers["apikey"] == "data-key")
     let token = try #require(await auth.currentSession()?.accessToken)
-    #expect(request.headers["Authorization"] == "Bearer \(token)")
+    #expect(request.headers["authorization"] == "Bearer \(token)")
     #expect(request.body["value"] == "7")
   }
 

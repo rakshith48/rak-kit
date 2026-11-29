@@ -42,6 +42,7 @@ public final class ScriptedTransport: HTTPTransport {
     public var host: String
     public var path: String
     public var query: [String: String]
+    /// Header names lowercased.
     public var headers: [String: String]
     public var body: [String: String]
   }
@@ -127,7 +128,8 @@ public final class ScriptedTransport: HTTPTransport {
     let query = Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { $1 })
     let object = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
     let body = object.mapValues { value in (value as? Bool).map { $0 ? "true" : "false" } ?? "\(value)" }
-    let headers = request.allHTTPHeaderFields ?? [:]
+    let headers = Dictionary(
+      (request.allHTTPHeaderFields ?? [:]).map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { $1 })
     let recorded = Request(host: url.host ?? "", path: url.path, query: query, headers: headers, body: body)
     let reply: Reply = try state.withLock { s in
       guard s.online else { throw URLError(.notConnectedToInternet) }
@@ -172,7 +174,7 @@ public final class ScriptedTransport: HTTPTransport {
       s.codes[email] = nil
       return sessionReply(for: who, in: &s)
     case "/auth/v1/logout":
-      if let bearer = request.headers["Authorization"]?.replacingOccurrences(of: "Bearer ", with: "") {
+      if let bearer = request.headers["authorization"]?.replacingOccurrences(of: "Bearer ", with: "") {
         let user = s.refreshTokens.first { "access-\($0.key)" == bearer }?.value
         if let user { s.refreshTokens = s.refreshTokens.filter { $0.value != user } }
       }

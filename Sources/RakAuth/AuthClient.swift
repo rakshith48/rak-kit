@@ -211,6 +211,35 @@ public actor AuthClient {
     try await signIn("token", grant: "id_token", body: ["provider": "apple", "id_token": idToken, "nonce": nonce])
   }
 
+  /// Adds Sign in with Apple to the signed-in account, so an Apple ID whose address differs from
+  /// the account's (Hide My Email) signs in to it from then on. The server answers with a new
+  /// session, which replaces the stored one; the earlier session lapses on the server's schedule.
+  /// Linking an Apple ID this account already has succeeds with a refreshed session. Throws
+  /// `.signedOut` when nobody is signed in (or someone signs out meanwhile), and
+  /// `.identityLinkedElsewhere` when the Apple ID belongs to another account.
+  @discardableResult
+  public func linkApple(idToken: String, nonce: String) async throws -> AuthSession {
+    let body: [String: any Sendable] = [
+      "provider": "apple", "id_token": idToken, "nonce": nonce, "link_identity": true,
+    ]
+    for attempt in 0..<2 {
+      guard let session = try await validSession(forceRefresh: attempt > 0) else { throw AuthError(.signedOut) }
+      let started = generation
+      do {
+        return try await signIn(
+          "token", grant: "id_token", body: body, bearer: session.accessToken, generation: started)
+      } catch let error as AuthError where error.kind == .identityAlreadyLinked {
+        // linked already (perhaps by a try whose answer was lost): pick up the current providers
+        guard let refreshed = try await validSession(forceRefresh: true) else { throw AuthError(.signedOut) }
+        return refreshed
+      } catch let error as AuthError where error.kind == .signedOut && generation == started && attempt == 0 {
+        // the server refused the access token while the session still stands: refresh, once
+        continue
+      }
+    }
+    throw AuthError(.signedOut)
+  }
+
   /// Password sign-in, for integration tests and UI-test launches with a seeded test account
   /// only. Import with `@_spi(Testing) import RakAuth`.
   @_spi(Testing) @discardableResult
@@ -238,10 +267,11 @@ public actor AuthClient {
 
   @discardableResult
   private func signIn(
-    _ path: String, grant: String? = nil, body: [String: any Sendable], generation started: Int? = nil
+    _ path: String, grant: String? = nil, body: [String: any Sendable], bearer: String? = nil,
+    generation started: Int? = nil
   ) async throws -> AuthSession {
     let query = grant.map { [URLQueryItem(name: "grant_type", value: $0)] } ?? []
-    let data = try await post(path, query: query, body: body)
+    let data = try await post(path, query: query, body: body, bearer: bearer)
     let token: TokenResponse
     do { token = try JSONDecoder().decode(TokenResponse.self, from: data) } catch {
       logger.error("sign-in answer had an unexpected shape", error)
@@ -251,11 +281,13 @@ public actor AuthClient {
       accessToken: token.access_token, refreshToken: token.refresh_token,
       expiresAt: token.expires_at.map { Date(timeIntervalSince1970: $0) }
         ?? now().addingTimeInterval(token.expires_in ?? 3_600),
-      userId: token.user.id, email: token.user.email)
+      userId: token.user.id, email: token.user.email, providers: token.user.app_metadata?.providers)
     if let started {
+      // a refresh or a link belongs to the session it started from
       guard started == generation else { throw AuthError(.signedOut) }
-    } else {
-      // a new sign-in outranks any refresh still in flight
+    }
+    if started == nil || bearer != nil {
+      // a new session outranks any refresh still in flight
       generation += 1
     }
     keep(session)
@@ -265,8 +297,10 @@ public actor AuthClient {
 
   private struct TokenResponse: Decodable {
     struct User: Decodable {
+      struct AppMetadata: Decodable { var providers: [String]? }
       var id: UUID
       var email: String?
+      var app_metadata: AppMetadata?
     }
     var access_token: String
     var refresh_token: String

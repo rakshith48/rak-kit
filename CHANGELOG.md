@@ -3,6 +3,20 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.2.0 (2026-11-29)
+
+### Breaking
+- `AuthError.Kind` has two new cases. An exhaustive `switch` over `kind` (an app's copy for each
+  kind) needs `.identityLinkedElsewhere` and `.identityAlreadyLinked` added, or a `default`.
+
+### Added
+- `AuthClient.linkApple(idToken:nonce:)`: adds Sign in with Apple to the signed-in account, so a
+  Hide My Email Apple ID signs in to an invited account from then on. The new session replaces
+  the stored one; a sign-out during the request wins; an Apple ID already on the account succeeds.
+- `AuthSession.providers` (`email`, `apple`) from the token response; nil in older stored sessions.
+- `AuthError.Kind.identityLinkedElsewhere` and `.identityAlreadyLinked`.
+- `ScriptedTransport` links identities and reports providers.
+
 ## 0.1.0 (2026-11-29)
 
 ### Added

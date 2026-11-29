@@ -1,5 +1,12 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { AI_CLIENT_HOSTS, metadataPreflight, originAllowed, protectedResourceMetadata, unauthorized } from "./http.ts";
+import {
+  AI_CLIENT_HOSTS,
+  corsHeaders,
+  metadataPreflight,
+  originAllowed,
+  protectedResourceMetadata,
+  unauthorized,
+} from "./http.ts";
 
 Deno.test("protected-resource metadata names the resource and its authorization servers", async () => {
   const res = protectedResourceMetadata("https://hub.example.com/mcp", ["https://x.supabase.co/auth/v1"]);
@@ -25,6 +32,14 @@ Deno.test("a 401 points at the metadata, with the refusal when there was a token
     'Bearer error="invalid_token", error_description="the token has  expired  ", resource_metadata="https://m"',
   );
   assertEquals((await bad.json()).error, "invalid_token");
+});
+
+Deno.test("CORS only for allowed browser origins", () => {
+  assertEquals(corsHeaders(null), {});
+  assertEquals(corsHeaders("https://evil.example"), {});
+  const h = corsHeaders("https://claude.ai");
+  assertEquals(h["Access-Control-Allow-Origin"], "https://claude.ai");
+  assertEquals(h["Access-Control-Expose-Headers"], "WWW-Authenticate, Mcp-Session-Id");
 });
 
 Deno.test("origin check", () => {

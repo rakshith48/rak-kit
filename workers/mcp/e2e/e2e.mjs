@@ -1,0 +1,171 @@
+// End-to-end proof for the hub with the official MCP SDK client (plan §8 row 5): discovery,
+// dynamic client registration, one consent, token, tools/list with every app's prefix, a read and
+// a write per app, and (with CAPS=1) each app's own write cap still tripping through the hub.
+//
+//   HUB_URL=https://rak-mcp.<sub>.workers.dev/mcp \
+//   IDENTITY_URL=https://<ref>.supabase.co IDENTITY_ANON_KEY=… USER_TOKEN=<a test user's session> \
+//   [CAPS=1] node e2e.mjs
+//
+// USER_TOKEN stands in for the person on the consent page: the script approves the authorization
+// through the identity project's consent API, as the page does. Only ever a test user's.
+// Prints a JSON summary of names and counts, never tokens or row contents.
+import { Client, StreamableHTTPClientTransport, UnauthorizedError } from "@modelcontextprotocol/client";
+
+const { HUB_URL, IDENTITY_URL, IDENTITY_ANON_KEY, USER_TOKEN, CAPS } = process.env;
+for (const [k, v] of Object.entries({ HUB_URL, IDENTITY_URL, IDENTITY_ANON_KEY, USER_TOKEN })) {
+  if (!v) throw new Error(`set ${k}`);
+}
+const results = [];
+const check = (name, pass, detail = "") => {
+  results.push({ name, pass: !!pass, detail });
+  console.log(`${pass ? "PASS" : "FAIL"} ${name}${detail ? "  — " + detail : ""}`);
+};
+
+class MemoryProvider {
+  store = {};
+  get redirectUrl() {
+    return "http://localhost:33418/callback";
+  }
+  get clientMetadata() {
+    return {
+      client_name: "Hub E2E",
+      redirect_uris: [this.redirectUrl],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    };
+  }
+  state() {
+    return "st-" + crypto.randomUUID();
+  }
+  clientInformation() {
+    return this.store.client;
+  }
+  saveClientInformation(c) {
+    this.store.client = c;
+  }
+  tokens() {
+    return this.store.tokens;
+  }
+  saveTokens(t) {
+    this.store.tokens = t;
+  }
+  redirectToAuthorization(url) {
+    this.store.authUrl = url;
+  }
+  saveCodeVerifier(v) {
+    this.store.verifier = v;
+  }
+  codeVerifier() {
+    return this.store.verifier;
+  }
+}
+
+const provider = new MemoryProvider();
+let client = new Client({ name: "hub-e2e", version: "1.0.0" });
+try {
+  await client.connect(new StreamableHTTPClientTransport(new URL(HUB_URL), { authProvider: provider }));
+  check("unauthenticated connect is refused", false, "connected without a token");
+} catch (e) {
+  check("discovery: 401 → protected-resource metadata → identity project", e instanceof UnauthorizedError);
+}
+const authUrl = provider.store.authUrl;
+check("dynamic client registration", !!provider.store.client?.client_id);
+check(
+  "PKCE S256 and the hub as resource",
+  authUrl?.searchParams.get("code_challenge_method") === "S256",
+  `resource=${authUrl?.searchParams.get("resource")}`,
+);
+const r1 = await fetch(authUrl, { redirect: "manual" });
+const consentUrl = new URL(r1.headers.get("location"));
+const authorizationId = consentUrl.searchParams.get("authorization_id");
+check(
+  "authorize redirects to the consent page",
+  r1.status === 302 && !!authorizationId,
+  consentUrl.pathname,
+);
+const h = { apikey: IDENTITY_ANON_KEY, Authorization: "Bearer " + USER_TOKEN, "Content-Type": "application/json" };
+const details = await (await fetch(`${IDENTITY_URL}/auth/v1/oauth/authorizations/${authorizationId}`, { headers: h }))
+  .json();
+check("consent shows the client", details.client?.name === "Hub E2E");
+const decision = await (await fetch(`${IDENTITY_URL}/auth/v1/oauth/authorizations/${authorizationId}/consent`, {
+  method: "POST",
+  headers: h,
+  body: JSON.stringify({ action: "approve" }),
+})).json();
+const cb = new URL(decision.redirect_url);
+check("one consent approves", cb.searchParams.get("state") === authUrl.searchParams.get("state"));
+const transport = new StreamableHTTPClientTransport(new URL(HUB_URL), { authProvider: provider });
+await transport.finishAuth(cb.searchParams);
+const claims = JSON.parse(Buffer.from(provider.store.tokens.access_token.split(".")[1], "base64url"));
+check(
+  "token exchanged, from the identity issuer, for an OAuth client",
+  claims.iss === `${IDENTITY_URL}/auth/v1` && !!claims.client_id,
+);
+client = new Client({ name: "hub-e2e", version: "1.0.0" });
+await client.connect(new StreamableHTTPClientTransport(new URL(HUB_URL), { authProvider: provider }));
+check("connected through the hub", true, JSON.stringify(client.getServerVersion()));
+
+const { tools } = await client.listTools();
+const names = tools.map((t) => t.name);
+const prefixes = [...new Set(names.map((n) => n.split("_")[0]))];
+check(
+  "tools/list shows every app's prefix",
+  prefixes.includes("grak") && prefixes.includes("tempo"),
+  `${names.length} tools: ${
+    prefixes.map((p) => `${p} ${names.filter((n) => n.startsWith(p + "_")).length}`).join(", ")
+  }`,
+);
+
+const call = async (name, args = {}) => {
+  const res = await client.callTool({ name, arguments: args });
+  return {
+    isError: !!res.isError,
+    text: res.content?.map((c) => c.text).join("\n") ?? "",
+    data: res.structuredContent,
+  };
+};
+const grakRead = await call("grak_list_items", { section: "all", limit: 5 });
+const item = grakRead.data?.items?.[0];
+check("grak read: grak_list_items", !grakRead.isError && !!item, `${grakRead.data?.items?.length ?? 0} items`);
+const tempoRead = await call("tempo_get_profile");
+const why = (res) => (res.isError ? res.text.slice(0, 120) : "");
+check("tempo read: tempo_get_profile", !tempoRead.isError, why(tempoRead));
+const stamp = new Date().toISOString();
+const grakWrite = await call("grak_add_comment", { item_id: item.id, body: `hub e2e ${stamp}` });
+check("grak write: grak_add_comment", !grakWrite.isError, why(grakWrite));
+const tempoWrite = await call("tempo_log_body_measurement", { weight_kg: 70.5, idempotency_key: `hub-e2e-${stamp}` });
+check("tempo write: tempo_log_body_measurement", !tempoWrite.isError, why(tempoWrite));
+const unknown = await client.callTool({ name: "nope_tool", arguments: {} }).then(() => null, (e) => e);
+check("an unknown prefix is a protocol error", !!unknown);
+
+if (CAPS) {
+  const trip = async (label, max, write) => {
+    for (let i = 1; i <= max; i++) {
+      const res = await write(i);
+      if (res.isError) {
+        return check(
+          `${label} cap trips through the hub`,
+          /limit|hour/i.test(res.text),
+          `after ${i - 1} more: ${res.text.slice(0, 110)}`,
+        );
+      }
+    }
+    check(`${label} cap trips through the hub`, false, `no refusal in ${max} writes`);
+  };
+  await trip(
+    "grak (30/h)",
+    40,
+    (i) => call("grak_add_comment", { item_id: item.id, body: `hub e2e cap ${i} ${stamp}` }),
+  );
+  await trip(
+    "tempo (60/h)",
+    70,
+    (i) => call("tempo_log_body_measurement", { weight_kg: 70 + i / 10, idempotency_key: `hub-e2e-cap-${i}-${stamp}` }),
+  );
+}
+
+await client.close();
+const failed = results.filter((r) => !r.pass).length;
+console.log(JSON.stringify({ stamp, passed: results.length - failed, failed, item_id: item?.id }));
+process.exit(failed ? 1 : 0);

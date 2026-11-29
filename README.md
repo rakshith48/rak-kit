@@ -146,7 +146,8 @@ Package.swift           products: RakAuth, RakAuthUI, RakAuthTesting
 Sources/ Tests/         the Swift products and their tests (Linux and macOS)
 Examples/Sample/        a stand-in adopter; CI builds it for iOS and watchOS
 server/                 auth config script, email templates, allowlist script (coming)
-deno/ workers/          MCP scaffold and Workers (later)
+deno/                   MCP scaffold: token verifier, HTTP helpers (kit-sync vendors it)
+workers/mcp/            rak-mcp, the one MCP server in front of every app's MCP function
 .github/workflows/      CI (reusable workflows later)
 ```
 

@@ -54,7 +54,8 @@ export interface Claims {
 
 /** A refused token. `reason` is safe to show the caller; it never contains the token. */
 export class TokenError extends Error {
-  constructor(readonly reason: string) {
+  /** transient: the token may be fine but the issuer's keys couldn't be fetched; answer 503, not 401. */
+  constructor(readonly reason: string, readonly transient = false) {
     super(reason);
     this.name = "TokenError";
   }
@@ -87,6 +88,8 @@ interface KeySet {
   /** The last fetch attempt, successful or not, so a down issuer isn't hammered either. */
   triedAt: number;
   fetchedAt: number;
+  /** The last fetch failed: a kid we don't have may be one we couldn't fetch, so refusing it is transient. */
+  failed: boolean;
   inflight?: Promise<void>;
 }
 
@@ -117,12 +120,14 @@ export function createTokenVerifier(options: VerifierOptions): VerifyToken {
         headers: { Accept: "application/json" },
         signal: AbortSignal.timeout(options.jwksTimeoutMs ?? 5000),
       });
-      if (!response.ok) throw new TokenError(`the issuer's keys are unavailable (${response.status})`);
+      if (!response.ok) throw new TokenError(`the issuer's keys are unavailable (${response.status})`, true);
       body = await response.json();
     } catch (error) {
+      set.failed = true;
       if (error instanceof TokenError) throw error;
-      throw new TokenError("the issuer's keys are unavailable");
+      throw new TokenError("the issuer's keys are unavailable", true);
     }
+    set.failed = false;
     const keys = new Map<string, { alg: string; key: CryptoKey }>();
     for (const jwk of body.keys ?? []) {
       const alg = jwk.alg ?? (jwk.kty === "EC" ? "ES256" : jwk.kty === "RSA" ? "RS256" : "");
@@ -145,7 +150,7 @@ export function createTokenVerifier(options: VerifierOptions): VerifyToken {
   async function keyFor(iss: string, kid: string, alg: string): Promise<CryptoKey> {
     const url = issuers.get(iss)!;
     let set = sets.get(iss);
-    if (!set) sets.set(iss, set = { keys: new Map(), triedAt: -Infinity, fetchedAt: -Infinity });
+    if (!set) sets.set(iss, set = { keys: new Map(), triedAt: -Infinity, fetchedAt: -Infinity, failed: false });
     const sinceTry = now() - set.triedAt;
     const stale = now() - set.fetchedAt > ttl || !set.keys.has(kid);
     if (stale && sinceTry > REFETCH_COOLDOWN_SECONDS) {
@@ -157,6 +162,7 @@ export function createTokenVerifier(options: VerifierOptions): VerifyToken {
       }
     }
     const entry = set.keys.get(kid);
+    if (!entry && set.failed) throw new TokenError("the issuer's keys are unavailable", true);
     if (!entry) throw new TokenError("no key of the issuer matches the token's kid");
     if (entry.alg !== alg) throw new TokenError("the token's alg doesn't match its key");
     return entry.key;

@@ -3,6 +3,13 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.6.2 (2026-11-29)
+
+### Fixed
+- `server/auth/configure.ts`: a change to the OAuth consent path now sends `oauth_server_enabled` with it. The
+  Management API refuses either key alone ("Both OAUTH_SERVER_ENABLED and OAUTH_SERVER_AUTHORIZATION_PATH must be
+  provided together"), so applying 0.6.1's profiles failed with a 400 and changed nothing.
+
 ## 0.6.1 (2026-11-29)
 
 ### Changed

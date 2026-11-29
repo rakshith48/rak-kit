@@ -187,13 +187,18 @@ const SMTP_KEYS = new Set(["smtp_host", "smtp_port", "smtp_user"]);
 /**
  * The PATCH body: only the keys that change, plus the SMTP password when one is given. A change
  * to the SMTP server or login needs its password too, so the body never pairs a new login with
- * an old password.
+ * an old password. The Management API takes the OAuth server's switch and consent path only as a
+ * pair, so a change to either sends both.
  */
 export function patchBody(desired: Config, changes: Change[], smtpPass?: string): Config {
   if (!smtpPass && changes.some((c) => SMTP_KEYS.has(c.key))) {
     throw new Error("the SMTP server or login changes: pass its password in SMTP_PASS");
   }
   const body: Config = Object.fromEntries(changes.map((c) => [c.key, desired[c.key]]));
+  if ("oauth_server_enabled" in body || "oauth_server_authorization_path" in body) {
+    body.oauth_server_enabled = desired.oauth_server_enabled;
+    body.oauth_server_authorization_path = desired.oauth_server_authorization_path;
+  }
   if (smtpPass) body.smtp_pass = smtpPass;
   return body;
 }

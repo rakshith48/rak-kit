@@ -79,6 +79,15 @@ Deno.test("a patch carries only the keys that change, and the password only when
   assertEquals(patchBody(desired, changes, "pw"), { mailer_otp_length: 8, smtp_pass: "pw" });
 });
 
+Deno.test("a new consent path is sent together with the OAuth server switch", () => {
+  const desired = desiredConfig(profile, { senderDomain: "mail.example.test" }, read);
+  const changes = diff({ ...desired, oauth_server_authorization_path: "/old/consent" }, desired);
+  assertEquals(patchBody(desired, changes), {
+    oauth_server_enabled: desired.oauth_server_enabled,
+    oauth_server_authorization_path: desired.oauth_server_authorization_path,
+  });
+});
+
 Deno.test("a new SMTP login needs its password in the same patch", () => {
   const desired = desiredConfig(profile, { senderDomain: "mail.example.test" }, read);
   const changes = diff({ ...desired, smtp_user: "old@mail.example.test" }, desired);

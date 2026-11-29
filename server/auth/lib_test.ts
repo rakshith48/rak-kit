@@ -128,9 +128,31 @@ Deno.test("Apple off with no client IDs sets only the switch; Apple on needs one
   );
   assertEquals(
     patchBody(one, diff({ ...one, external_apple_additional_client_ids: "com.example.other" }, one)),
-    { external_apple_additional_client_ids: null },
-    "dropping a bundle ID clears it",
+    { external_apple_client_id: "com.example.demo", external_apple_additional_client_ids: null },
+    "dropping a bundle ID clears it, with the primary ID in the same patch",
   );
+});
+
+Deno.test("a new Apple bundle ID is sent together with the primary client ID", () => {
+  const desired = desiredConfig(profile, { senderDomain: "mail.example.test" }, read);
+  const changes = diff({ ...desired, external_apple_additional_client_ids: null }, desired);
+  assertEquals(patchBody(desired, changes), {
+    external_apple_client_id: "com.example.demo",
+    external_apple_additional_client_ids: "com.example.other",
+  });
+  const moved = diff({ ...desired, external_apple_client_id: "com.example.old" }, desired);
+  assertEquals(patchBody(desired, moved), {
+    external_apple_client_id: "com.example.demo",
+    external_apple_additional_client_ids: "com.example.other",
+  });
+});
+
+Deno.test("capturing two Apple client IDs keeps them in order", () => {
+  const desired = desiredConfig(profile, { senderDomain: "mail.example.test" }, read);
+  assertEquals(profileFrom("demo", desired, "mail.example.test").profile.apple, {
+    enabled: true,
+    clientIds: ["com.example.demo", "com.example.other"],
+  });
 });
 
 Deno.test("capturing a project round-trips to an empty diff", () => {

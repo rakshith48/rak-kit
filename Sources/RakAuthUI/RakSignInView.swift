@@ -51,67 +51,11 @@
 
     public var body: some View {
       Form {
-        Section {
-          VStack(alignment: .leading, spacing: 6) {
-            Text(appName).font(.largeTitle.bold())
-            if let tagline { Text(tagline).font(.body).foregroundStyle(.secondary) }
-          }
-          .accessibilityElement(children: .combine)
-          .accessibilityAddTraits(.isHeader)
-          .listRowBackground(Color.clear)
-          .listRowInsets(EdgeInsets())
-        }
+        header
         if let sentTo {
-          Section {
-            TextField("Code", text: $code)
-              .textContentType(.oneTimeCode)
-              .keyboardType(.numberPad)
-              .font(.title2.monospacedDigit())
-              .focused($focus, equals: .code)
-              .accessibilityIdentifier("auth.code")
-          } header: {
-            Text("Check \(sentTo)")
-          } footer: {
-            Text("Enter the code from the email, or open its link on this iPhone.")
-          }
-          Section {
-            Button("Use another email") {
-              self.sentTo = nil
-              code = ""
-              error = nil
-              focus = .email
-            }
-            .accessibilityIdentifier("auth.changeEmail")
-          }
+          codeSections(sentTo)
         } else {
-          Section {
-            TextField("Email", text: $email)
-              .textContentType(.emailAddress)
-              .keyboardType(.emailAddress)
-              .textInputAutocapitalization(.never)
-              .autocorrectionDisabled()
-              .submitLabel(.send)
-              .onSubmit(send)
-              .focused($focus, equals: .email)
-              .accessibilityIdentifier("auth.email")
-          } footer: {
-            Text("We'll email you a sign-in code. No password.")
-          }
-          if signInWithApple {
-            Section {
-              SignInWithAppleButton(.signIn) { request in
-                nonce = AppleSignInNonce()
-                request.requestedScopes = [.email]
-                request.nonce = nonce.hashed
-              } onCompletion: { result in
-                apple(result)
-              }
-              .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-              .frame(minHeight: 50)
-              .listRowInsets(EdgeInsets())
-              .accessibilityIdentifier("auth.apple")
-            }
-          }
+          emailSections
         }
         if let error {
           Section {
@@ -121,31 +65,110 @@
           }
         }
       }
-      .safeAreaInset(edge: .bottom) {
-        Button(action: sentTo == nil ? send : verify) {
-          ZStack {
-            Text(sentTo == nil ? "Email me a code" : "Sign in").opacity(working ? 0 : 1)
-            if working { ProgressView() }
-          }
-          .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.glassProminent)
-        .controlSize(.large)
-        .disabled(!canContinue)
-        .padding(.horizontal)
-        .padding(.bottom, 8)
-        .accessibilityIdentifier(sentTo == nil ? "auth.sendCode" : "auth.verify")
-      }
-      .task {
-        for await state in await auth.state() {
-          guard case .signedIn = state, let session = await auth.currentSession() else { continue }
-          working = false
-          onSignedIn(session)
-        }
-      }
+      .safeAreaInset(edge: .bottom) { primaryButton }
+      .task { await followSignIn() }
       .onAppear { focus = sentTo == nil ? .email : .code }
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("auth.signIn")
+    }
+
+    private var header: some View {
+      Section {
+        VStack(alignment: .leading, spacing: 6) {
+          Text(appName).font(.largeTitle.bold())
+          if let tagline { Text(tagline).font(.body).foregroundStyle(.secondary) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets())
+      }
+    }
+
+    @ViewBuilder private var emailSections: some View {
+      Section {
+        TextField("Email", text: $email)
+          .textContentType(.emailAddress)
+          .keyboardType(.emailAddress)
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+          .submitLabel(.send)
+          .onSubmit { send() }
+          .focused($focus, equals: .email)
+          .accessibilityIdentifier("auth.email")
+      } footer: {
+        Text("We'll email you a sign-in code. No password.")
+      }
+      if signInWithApple {
+        Section {
+          appleButton
+        }
+      }
+    }
+
+    private var appleButton: some View {
+      SignInWithAppleButton(.signIn) { request in
+        nonce = AppleSignInNonce()
+        request.requestedScopes = [.email]
+        request.nonce = nonce.hashed
+      } onCompletion: { result in
+        apple(result)
+      }
+      .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+      .frame(minHeight: 50)
+      .listRowInsets(EdgeInsets())
+      .accessibilityIdentifier("auth.apple")
+    }
+
+    @ViewBuilder private func codeSections(_ sentTo: String) -> some View {
+      Section {
+        TextField("Code", text: $code)
+          .textContentType(.oneTimeCode)
+          .keyboardType(.numberPad)
+          .font(.title2.monospacedDigit())
+          .focused($focus, equals: .code)
+          .accessibilityIdentifier("auth.code")
+      } header: {
+        Text("Check \(sentTo)")
+      } footer: {
+        Text("Enter the code from the email, or open its link on this iPhone.")
+      }
+      Section {
+        Button("Use another email") {
+          self.sentTo = nil
+          code = ""
+          error = nil
+          focus = .email
+        }
+        .accessibilityIdentifier("auth.changeEmail")
+      }
+    }
+
+    private var primaryButton: some View {
+      let sending = sentTo == nil
+      return Button {
+        if sending { send() } else { verify() }
+      } label: {
+        ZStack {
+          Text(sending ? "Email me a code" : "Sign in").opacity(working ? 0 : 1)
+          if working { ProgressView() }
+        }
+        .frame(maxWidth: .infinity)
+      }
+      .buttonStyle(.glassProminent)
+      .controlSize(.large)
+      .disabled(!canContinue)
+      .padding(.horizontal)
+      .padding(.bottom, 8)
+      .accessibilityIdentifier(sending ? "auth.sendCode" : "auth.verify")
+    }
+
+    private func followSignIn() async {
+      for await state in await auth.state() {
+        guard case .signedIn = state, let session = await auth.currentSession() else { continue }
+        working = false
+        onSignedIn(session)
+      }
     }
 
     private var canContinue: Bool {

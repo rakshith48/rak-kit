@@ -18,7 +18,9 @@
     "grakreader://login-callback",
     "https://grak-reader.vercel.app/**",
     "https://reader.rakramprakash.com/**",
-    "tempo://auth-callback"
+    "tempo://auth-callback",
+    "https://app.rakramprakash.com/grak/**",
+    "https://app.rakramprakash.com/account/**"
   ],
   "oauthServer": {
     "enabled": true,

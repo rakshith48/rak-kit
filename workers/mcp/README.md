@@ -39,10 +39,17 @@ The registry and the issuer are deploy-time vars. They are never committed here,
 | ----------------- | ------------------------------------------------------------------------------------------------ |
 | `APPS`            | `[{"prefix":"grak","name":"GRak Reader","url":"https://<ref>.supabase.co/functions/v1/mcp"}, …]` |
 | `IDENTITY_ISSUER` | `https://<identity-ref>.supabase.co/auth/v1`                                                     |
+| `PUBLIC_ORIGINS`  | optional: comma-separated https origins that proxy to the hub, for example the apps' web origin  |
+
+Behind a proxy (an external rewrite of `/mcp` and `/.well-known/oauth-protected-resource/*` on the apps' web origin),
+the hub sees its own host in `Host` and the client's in `X-Forwarded-Host`. When that forwarded host is one of
+`PUBLIC_ORIGINS`, the protected-resource metadata and the 401's `resource_metadata` name that origin, because MCP
+clients refuse metadata for a URL other than the one they connected to. Any other forwarded host is ignored, so the
+hub's own URL keeps working as before.
 
 ```sh
 deno task check                       # fmt, lint, type-check, unit tests
-npx wrangler deploy --var APPS:'[…]' --var IDENTITY_ISSUER:https://<ref>.supabase.co/auth/v1
+npx wrangler deploy --var APPS:'[…]' --var IDENTITY_ISSUER:https://<ref>.supabase.co/auth/v1 [--var PUBLIC_ORIGINS:https://<web origin>]
 ```
 
 The Worker runs on the free plan and makes no paid bindings. An app joins by adding an entry to `APPS`. Its MCP function

@@ -3,6 +3,23 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.6.0 (2026-11-29)
+
+### Added
+- `workers/account`: rak-account, the account pages every app shares, served at `/account` on the apps' web origin:
+  sign-in by emailed code or link, the identity project's OAuth consent page (`/account/oauth/consent`) where one consent
+  covers every app, the AI apps a person has connected with Disconnect, and an older project's own consent page at
+  `/account/<realm>/oauth/consent` while it still runs OAuth. Strict CSP, no inline script, configuration in
+  deploy-time vars.
+- `workers/mcp`: optional `PUBLIC_ORIGINS`. Behind an external rewrite from one of those origins, the
+  protected-resource metadata and the 401 name the URL the client connected to (`X-Forwarded-Host`). The hub's own URL
+  answers as before.
+
+### Changed
+- `grak` auth profile: the redirect allowlist adds `https://app.rakramprakash.com/grak/**` and
+  `https://app.rakramprakash.com/account/**`, for GRak's web client and the account pages on the one web origin. Nothing
+  is removed.
+
 ## 0.5.0 (2026-11-29)
 
 ### Added

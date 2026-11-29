@@ -1,0 +1,5 @@
+{{ $app := "your account" }}{{ if eq .RedirectTo "tempo://auth-callback" }}{{ $app = "Tempo" }}{{ else if eq .RedirectTo "grakreader://login-callback" }}{{ $app = "GRak Reader" }}{{ end }}<h2>Sign in to {{ $app }}</h2>
+<p>Your code is <strong style="font-size:20px;letter-spacing:2px">{{ .Token }}</strong></p>
+<p>Enter it in the app, or open this link on the device you're signing in on:</p>
+<p><a href="{{ .ConfirmationURL }}">Sign in</a></p>
+<p>The code and the link expire shortly and work once. If you didn't ask to sign in, ignore this email.</p>

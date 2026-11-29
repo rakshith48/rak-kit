@@ -1,0 +1,87 @@
+name: CI
+
+# Public repo: standard runners are free, macOS included. Linux runs the package tests the way
+# an app's Linux CI will; macOS runs them again and builds a sample adopter for iOS and watchOS
+# (generic device builds catch watchOS's 32-bit Int, which simulators and swift test don't).
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  public:
+    name: Public repo check · no secrets or personal data
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: scripts/check-public.sh
+
+  linux:
+    name: Swift (Linux) · lint + test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: swift:6.2
+    steps:
+      - uses: actions/checkout@v4
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: swift-format lint
+        run: scripts/lint.sh
+      - name: Tests
+        run: swift test
+
+  apple:
+    name: Apple · ${{ matrix.name }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS tests
+            test: true
+          - name: iOS Simulator build
+            destination: generic/platform=iOS Simulator
+            platform: iOS
+          - name: iOS device build (Release)
+            destination: generic/platform=iOS
+            platform: iOS
+            configuration: Release
+          - name: watchOS Simulator build
+            destination: generic/platform=watchOS Simulator
+            platform: watchOS
+          - name: watchOS device build (Release, arm64_32)
+            destination: generic/platform=watchOS
+            platform: watchOS
+            configuration: Release
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: xcodebuild -version && swift --version
+      - name: Tests
+        if: matrix.test
+        run: swift test
+      - name: Platform
+        if: matrix.platform
+        run: |
+          if ! xcodebuild -showsdks | grep -qi "${{ matrix.platform }}"; then
+            xcodebuild -downloadPlatform "${{ matrix.platform }}"
+          fi
+      - name: Build the sample adopter
+        if: matrix.destination
+        working-directory: Examples/Sample
+        run: |
+          set -o pipefail
+          xcodebuild build -scheme RakAuthSample -destination '${{ matrix.destination }}' \
+            -configuration ${{ matrix.configuration || 'Debug' }} CODE_SIGNING_ALLOWED=NO -quiet

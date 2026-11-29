@@ -188,7 +188,9 @@ const SMTP_KEYS = new Set(["smtp_host", "smtp_port", "smtp_user"]);
  * The PATCH body: only the keys that change, plus the SMTP password when one is given. A change
  * to the SMTP server or login needs its password too, so the body never pairs a new login with
  * an old password. The Management API takes the OAuth server's switch and consent path only as a
- * pair, so a change to either sends both.
+ * pair, so a change to either sends both. It also rebuilds Apple's client ID list from what one
+ * PATCH carries: sent alone, new additional IDs replace the primary one. So a change to either
+ * Apple client key sends both.
  */
 export function patchBody(desired: Config, changes: Change[], smtpPass?: string): Config {
   if (!smtpPass && changes.some((c) => SMTP_KEYS.has(c.key))) {
@@ -198,6 +200,10 @@ export function patchBody(desired: Config, changes: Change[], smtpPass?: string)
   if ("oauth_server_enabled" in body || "oauth_server_authorization_path" in body) {
     body.oauth_server_enabled = desired.oauth_server_enabled;
     body.oauth_server_authorization_path = desired.oauth_server_authorization_path;
+  }
+  if ("external_apple_client_id" in body || "external_apple_additional_client_ids" in body) {
+    body.external_apple_client_id = desired.external_apple_client_id;
+    body.external_apple_additional_client_ids = desired.external_apple_additional_client_ids;
   }
   if (smtpPass) body.smtp_pass = smtpPass;
   return body;

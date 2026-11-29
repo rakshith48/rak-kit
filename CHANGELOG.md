@@ -3,6 +3,14 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.6.4 (2026-11-29)
+
+### Fixed
+- `server/auth/configure.ts`: a change to Apple's client IDs now sends `external_apple_client_id` and
+  `external_apple_additional_client_ids` together. Sent alone, the additional IDs replaced the primary one: applying
+  0.6.3's `grak` profile left the identity project with GRak Reader's bundle ID only, dropping Tempo's, for about two
+  minutes until it was put back by hand.
+
 ## 0.6.3 (2026-11-29)
 
 ### Changed

@@ -210,6 +210,24 @@ public final class ScriptedTransport: HTTPTransport {
           return Reply(400, #"{"code":400,"error_code":"invalid_credentials","msg":"Invalid login credentials"}"#)
         }
         return sessionReply(for: who, in: &s)
+      case "id_token" where body["link_identity"] == "true":
+        let bearer = request.headers["authorization"]?.replacingOccurrences(of: "Bearer ", with: "")
+        guard let user = s.refreshTokens.first(where: { "access-\($0.key)" == bearer })?.value,
+          let index = s.people.firstIndex(where: { $0.id == user }), let subject = body["id_token"]
+        else {
+          return Reply(
+            401, #"{"code":401,"error_code":"no_authorization","msg":"This endpoint requires a valid Bearer token"}"#)
+        }
+        if let owner = s.people.first(where: { $0.appleSubject == subject }) {
+          return owner.id == user
+            ? Reply(422, #"{"code":422,"error_code":"identity_already_exists","msg":"Identity is already linked"}"#)
+            : Reply(
+              422,
+              #"{"code":422,"error_code":"identity_already_exists","msg":"Identity is already linked to another user"}"#
+            )
+        }
+        s.people[index].appleSubject = subject
+        return sessionReply(for: s.people[index], in: &s)
       case "id_token":
         let subject = body["id_token"]
         guard let who = s.people.first(where: { $0.appleSubject != nil && $0.appleSubject == subject }) else {
@@ -231,14 +249,18 @@ public final class ScriptedTransport: HTTPTransport {
     s.refreshTokens[refresh] = person.id
     return AuthSession(
       accessToken: "access-\(refresh)", refreshToken: refresh, expiresAt: Date().addingTimeInterval(s.expiresIn),
-      userId: person.id, email: person.email)
+      userId: person.id, email: person.email, providers: person.appleSubject == nil ? ["email"] : ["email", "apple"])
   }
 
   static func sessionReply(for person: Person, in s: inout State) -> Reply {
     let issued = session(for: person, in: &s)
     let object: [String: Any] = [
       "access_token": issued.accessToken, "refresh_token": issued.refreshToken, "expires_in": s.expiresIn,
-      "token_type": "bearer", "user": ["id": person.id.uuidString.lowercased(), "email": person.email],
+      "token_type": "bearer",
+      "user": [
+        "id": person.id.uuidString.lowercased(), "email": person.email,
+        "app_metadata": ["providers": person.appleSubject == nil ? ["email"] : ["email", "apple"]],
+      ] as [String: Any],
     ]
     let data = try! JSONSerialization.data(withJSONObject: object)
     return Reply(200, String(decoding: data, as: UTF8.self))

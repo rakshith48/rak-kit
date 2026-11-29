@@ -21,6 +21,11 @@ import Testing
     (429, #"{"msg":"For security purposes, you can only request this after 30 seconds."}"#, .rateLimited),
     (400, #"{"error_code":"email_address_invalid","msg":"Email address is invalid"}"#, .invalidEmail),
     (400, #"{"error":"invalid_grant","error_description":"Token has expired or is invalid"}"#, .invalidCode),
+    (
+      422, #"{"error_code":"identity_already_exists","msg":"Identity is already linked to another user"}"#,
+      .identityLinkedElsewhere
+    ),
+    (422, #"{"error_code":"identity_already_exists","msg":"Identity is already linked"}"#, .identityAlreadyLinked),
     (500, #"{"msg":"Database error"}"#, .server(500)),
     (502, "<html>bad gateway</html>", .server(502)),
   ])
@@ -49,7 +54,7 @@ import Testing
   @Test func defaultCopyNamesNoApp() {
     let kinds: [AuthError.Kind] = [
       .offline, .unreachable, .invalidEmail, .invalidCode, .rateLimited, .notInvited, .linkForOtherDevice,
-      .signedOut, .storage, .unexpected, .server(500),
+      .signedOut, .identityLinkedElsewhere, .identityAlreadyLinked, .storage, .unexpected, .server(500),
     ]
     for kind in kinds { #expect(!AuthError(kind).message.isEmpty) }
   }

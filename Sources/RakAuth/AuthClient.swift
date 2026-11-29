@@ -211,6 +211,18 @@ public actor AuthClient {
     try await signIn("token", grant: "id_token", body: ["provider": "apple", "id_token": idToken, "nonce": nonce])
   }
 
+  /// Adds Sign in with Apple to the signed-in account, so an Apple ID whose address differs from
+  /// the account's (Hide My Email) signs in to it from then on. Throws `.signedOut` when nobody
+  /// is signed in, `.identityLinkedElsewhere` when the Apple ID belongs to another account.
+  @discardableResult
+  public func linkApple(idToken: String, nonce: String) async throws -> AuthSession {
+    guard let session = try await validSession() else { throw AuthError(.signedOut) }
+    let body: [String: any Sendable] = [
+      "provider": "apple", "id_token": idToken, "nonce": nonce, "link_identity": true,
+    ]
+    return try await signIn("token", grant: "id_token", body: body, bearer: session.accessToken)
+  }
+
   /// Password sign-in, for integration tests and UI-test launches with a seeded test account
   /// only. Import with `@_spi(Testing) import RakAuth`.
   @_spi(Testing) @discardableResult
@@ -238,10 +250,11 @@ public actor AuthClient {
 
   @discardableResult
   private func signIn(
-    _ path: String, grant: String? = nil, body: [String: any Sendable], generation started: Int? = nil
+    _ path: String, grant: String? = nil, body: [String: any Sendable], bearer: String? = nil,
+    generation started: Int? = nil
   ) async throws -> AuthSession {
     let query = grant.map { [URLQueryItem(name: "grant_type", value: $0)] } ?? []
-    let data = try await post(path, query: query, body: body)
+    let data = try await post(path, query: query, body: body, bearer: bearer)
     let token: TokenResponse
     do { token = try JSONDecoder().decode(TokenResponse.self, from: data) } catch {
       logger.error("sign-in answer had an unexpected shape", error)
@@ -251,7 +264,7 @@ public actor AuthClient {
       accessToken: token.access_token, refreshToken: token.refresh_token,
       expiresAt: token.expires_at.map { Date(timeIntervalSince1970: $0) }
         ?? now().addingTimeInterval(token.expires_in ?? 3_600),
-      userId: token.user.id, email: token.user.email)
+      userId: token.user.id, email: token.user.email, providers: token.user.app_metadata?.providers)
     if let started {
       guard started == generation else { throw AuthError(.signedOut) }
     } else {
@@ -265,8 +278,10 @@ public actor AuthClient {
 
   private struct TokenResponse: Decodable {
     struct User: Decodable {
+      struct AppMetadata: Decodable { var providers: [String]? }
       var id: UUID
       var email: String?
+      var app_metadata: AppMetadata?
     }
     var access_token: String
     var refresh_token: String

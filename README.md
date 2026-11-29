@@ -75,6 +75,9 @@ SignInWithAppleButton(.signIn) { $0.requestedScopes = [.email]; $0.nonce = nonce
   Task { try await auth.signInWithApple(idToken: token, nonce: nonce.raw) }
 }
 
+// an invited account whose Apple ID hides its email: sign in by code, then link Apple once
+try await auth.linkApple(idToken: token, nonce: nonce.raw)      // session.providers then holds "apple"
+
 for await state in await auth.state() { … }        // .signedOut / .signedIn(userId:email:)
 try await auth.signOut()                           // this device only (scope=local)
 ```

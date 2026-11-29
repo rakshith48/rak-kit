@@ -22,6 +22,10 @@ public struct AuthError: Error, Hashable, Sendable {
     case linkForOtherDevice
     /// No session, or the refresh token was revoked: sign in again.
     case signedOut
+    /// Linking: this sign-in method already belongs to another account.
+    case identityLinkedElsewhere
+    /// Linking: this account already has this sign-in method.
+    case identityAlreadyLinked
     /// The session couldn't be saved on or read from this device.
     case storage
     /// A 2xx answer in a shape this client doesn't understand.
@@ -57,6 +61,8 @@ public struct AuthError: Error, Hashable, Sendable {
     case .notInvited: "This email isn't invited yet. Ask the app's owner to add you."
     case .linkForOtherDevice: "That link was for another device or an older email. Ask for a new one."
     case .signedOut: "You were signed out. Sign in again."
+    case .identityLinkedElsewhere: "That Apple ID is already linked to another account."
+    case .identityAlreadyLinked: "Sign in with Apple is already linked to this account."
     case .storage: "Your sign-in couldn't be saved on this device."
     case .unexpected: "The server sent an unexpected answer. Try again."
     case .server(let status): "Something went wrong (\(status)). Try again."
@@ -101,9 +107,15 @@ public struct AuthError: Error, Hashable, Sendable {
       kind = .notInvited
     case "email_address_invalid":
       kind = .invalidEmail
+    case "identity_already_exists":
+      kind = lower.contains("another user") ? .identityLinkedElsewhere : .identityAlreadyLinked
     default:
       if lower.contains("signups not allowed") || lower.contains("signup is disabled") {
         kind = .notInvited
+      } else if lower.contains("already linked to another user") {
+        kind = .identityLinkedElsewhere
+      } else if lower.contains("identity is already linked") {
+        kind = .identityAlreadyLinked
       } else if status == 429 || lower.contains("rate limit") || lower.contains("security purposes") {
         kind = .rateLimited
       } else if lower.contains("refresh token") {

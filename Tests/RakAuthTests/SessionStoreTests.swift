@@ -42,6 +42,13 @@ import Testing
     #expect(abs(decoded.expiresAt.timeIntervalSince1970 - 1_795_928_400.123) < 0.001)
   }
 
+  @Test func providersRoundTripAndMayBeMissing() throws {
+    var withProviders = session
+    withProviders.providers = ["email", "apple"]
+    #expect(try AuthSession.decoded(AuthSession.encoded(withProviders)).providers == ["email", "apple"])
+    #expect(try AuthSession.decoded(AuthSession.encoded(session)).providers == nil)
+  }
+
   @Test func aNumericExpiryStillReads() throws {
     let json =
       #"{"accessToken":"a","refreshToken":"r","expiresAt":786000000,"userId":"6F1C2B8E-0D3A-4F7B-9C1E-2A4B6C8D0E1F"}"#

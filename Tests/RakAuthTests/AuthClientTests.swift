@@ -117,6 +117,32 @@ import Testing
     #expect(error?.kind == .notInvited)
   }
 
+  @Test func aSignedInAccountLinksAppleOnce() async throws {
+    server.add(.init(email: "relay@example.test"))
+    let auth = try FakeAuth.client(server: server, signedInAs: "relay@example.test")
+    #expect(await auth.currentSession()?.providers == ["email"])
+    let linked = try await auth.linkApple(idToken: "relay-subject", nonce: "raw")
+    #expect(linked.providers == ["email", "apple"])
+    #expect(server.requests.last?.body["link_identity"] == "true")
+    #expect(server.requests.last?.headers["authorization"]?.hasPrefix("Bearer access-") == true)
+    let again = await #expect(throws: AuthError.self) {
+      try await auth.linkApple(idToken: "relay-subject", nonce: "raw")
+    }
+    #expect(again?.kind == .identityAlreadyLinked)
+    let taken = await #expect(throws: AuthError.self) {
+      try await auth.linkApple(idToken: "apple-subject", nonce: "raw")
+    }
+    #expect(taken?.kind == .identityLinkedElsewhere)
+    let session = try await client().signInWithApple(idToken: "relay-subject", nonce: "raw")
+    #expect(session.email == "relay@example.test", "the linked Apple ID now signs in to the account")
+  }
+
+  @Test func linkingNeedsASignedInAccount() async throws {
+    let error = await #expect(throws: AuthError.self) { try await client().linkApple(idToken: "x", nonce: "raw") }
+    #expect(error?.kind == .signedOut)
+    #expect(server.requests.isEmpty)
+  }
+
   @Test func passwordSignInIsForTestAccounts() async throws {
     server.add(.init(email: "test@example.test", password: "secret"))
     let session = try await client().signInWithPassword(email: "test@example.test", password: "secret")

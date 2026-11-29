@@ -8,19 +8,26 @@ public struct AuthSession: Hashable, Codable, Sendable {
   public var expiresAt: Date
   public var userId: UUID
   public var email: String?
+  /// How the account can sign in (`email`, `apple`) as of this session; nil in a session stored
+  /// before it was kept.
+  public var providers: [String]?
 
-  public init(accessToken: String, refreshToken: String, expiresAt: Date, userId: UUID, email: String?) {
+  public init(
+    accessToken: String, refreshToken: String, expiresAt: Date, userId: UUID, email: String?,
+    providers: [String]? = nil
+  ) {
     self.accessToken = accessToken
     self.refreshToken = refreshToken
     self.expiresAt = expiresAt
     self.userId = userId
     self.email = email
+    self.providers = providers
   }
 
   /// Refresh a minute early so a request never goes out with a token that expires in flight.
   public func needsRefresh(at date: Date) -> Bool { expiresAt.timeIntervalSince(date) < 60 }
 
-  enum CodingKeys: String, CodingKey { case accessToken, refreshToken, expiresAt, userId, email }
+  enum CodingKeys: String, CodingKey { case accessToken, refreshToken, expiresAt, userId, email, providers }
 
   /// `expiresAt` is stored as ISO 8601 text; a number (Foundation's default date encoding) also
   /// reads, so a session written by an earlier app version restores.
@@ -30,6 +37,7 @@ public struct AuthSession: Hashable, Codable, Sendable {
     refreshToken = try container.decode(String.self, forKey: .refreshToken)
     userId = try container.decode(UUID.self, forKey: .userId)
     email = try container.decodeIfPresent(String.self, forKey: .email)
+    providers = try container.decodeIfPresent([String].self, forKey: .providers)
     if let text = try? container.decode(String.self, forKey: .expiresAt) {
       guard let date = Self.date(text) else {
         throw DecodingError.dataCorruptedError(
@@ -47,6 +55,7 @@ public struct AuthSession: Hashable, Codable, Sendable {
     try container.encode(refreshToken, forKey: .refreshToken)
     try container.encode(userId, forKey: .userId)
     try container.encodeIfPresent(email, forKey: .email)
+    try container.encodeIfPresent(providers, forKey: .providers)
     try container.encode(expiresAt.formatted(Self.iso), forKey: .expiresAt)
   }
 

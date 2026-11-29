@@ -3,7 +3,14 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
-## Unreleased
+## 0.3.0 (2026-11-29)
+
+### Added
+- `deno/mcp`: the MCP scaffold. `createTokenVerifier` checks Supabase Auth tokens from several
+  trusted projects against each one's JWKS (WebCrypto only, no dependencies; Deno, Workers,
+  Node); `protectedResourceMetadata`, `unauthorized`, `metadataPreflight`, `originAllowed`.
+- `scripts/kit-sync.sh`: vendors `deno/` modules into an app at a tag, pinned to its commit, and
+  checks the copy in CI.
 
 ### Changed
 - `grak` auth profile (the identity project for every app): sign-up closed (`disableSignup`), so

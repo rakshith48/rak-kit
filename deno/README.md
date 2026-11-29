@@ -1,3 +1,34 @@
 # deno/
 
-Deno modules vendored into apps' Supabase functions (MCP scaffold, Sentry) land here in a later phase.
+Deno modules that apps vendor into their Supabase Edge Functions, and that the Workers in
+[workers/](../workers/README.md) import directly. No dependencies: WebCrypto and `fetch` only, so they run on Supabase
+Edge Functions, Cloudflare Workers and Node alike.
+
+## mcp/
+
+The MCP scaffold: the parts of an MCP server that aren't its tools.
+
+| File       | What it does                                                                                                                                                                                                                                                                                                                                                                |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `token.ts` | `createTokenVerifier({ issuers })` verifies Supabase Auth access tokens from one or more trusted projects against each one's JWKS: ES256 or RS256 with a `kid`, exact `iss`, `exp`/`nbf`, `aud`, `role`, `sub`, and optionally an OAuth `client_id`. Keys are cached for 10 minutes and refetched once for an unknown `kid` (30 s cooldown). `bearer(req)` reads the token. |
+| `http.ts`  | `protectedResourceMetadata` (RFC 9728), `unauthorized` (the 401 with `WWW-Authenticate: Bearer resource_metadata=…`), `metadataPreflight`, and `originAllowed` with `AI_CLIENT_HOSTS`.                                                                                                                                                                                      |
+
+An app's function trusting the identity project as well as its own:
+
+```ts
+import { bearer, createTokenVerifier, TokenError } from "../_kit/mcp/mod.ts";
+
+const verify = createTokenVerifier({
+  issuers: [{ issuer: `${Deno.env.get("SUPABASE_URL")}/auth/v1` }, { issuer: IDENTITY_ISSUER }],
+  requireClientId: true,
+});
+const claims = await verify(bearer(req) ?? ""); // throws TokenError with a reason safe to show
+```
+
+## Vendoring
+
+Apps copy a tagged version with [`scripts/kit-sync.sh`](../scripts/kit-sync.sh) into `supabase/functions/_kit/` (the
+`.ts` files without tests, plus a `VERSION` file naming the tag and its commit), and check the copy in CI with
+`kit-sync.sh --check`. Supabase's bundler then needs nothing new, and a broken kit can't reach a deploy by itself.
+
+Tests: `cd deno && deno task check` (fmt, lint, type check, tests; no network).

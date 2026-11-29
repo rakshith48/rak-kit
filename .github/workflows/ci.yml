@@ -40,6 +40,18 @@ jobs:
       - working-directory: server
         run: deno task check
 
+  deno:
+    name: Deno modules (MCP scaffold) · fmt + lint + check + test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - working-directory: deno
+        run: deno task check
+
   linux:
     name: Swift (Linux) · lint + test
     runs-on: ubuntu-latest

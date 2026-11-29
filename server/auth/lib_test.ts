@@ -86,6 +86,15 @@ Deno.test("a new consent path is sent together with the OAuth server switch", ()
     oauth_server_enabled: desired.oauth_server_enabled,
     oauth_server_authorization_path: desired.oauth_server_authorization_path,
   });
+  const off = desiredConfig({ ...profile, oauthServer: { ...profile.oauthServer!, enabled: false } }, {
+    senderDomain: "mail.example.test",
+  }, read);
+  assertEquals(patchBody(off, diff(desired, off)), {
+    oauth_server_enabled: false,
+    oauth_server_authorization_path: off.oauth_server_authorization_path,
+  });
+  const none = desiredConfig({ ...profile, oauthServer: undefined }, { senderDomain: "mail.example.test" }, read);
+  assertEquals(patchBody(none, diff({ ...none, mailer_otp_length: 6 }, none)), { mailer_otp_length: 8 });
 });
 
 Deno.test("a new SMTP login needs its password in the same patch", () => {

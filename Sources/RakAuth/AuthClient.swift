@@ -129,8 +129,9 @@ public actor AuthClient {
       do {
         return try await signIn(
           "token", grant: "refresh_token", body: ["refresh_token": session.refreshToken], generation: started)
-      } catch let error as AuthError where error.kind == .signedOut {
-        // the token was used or revoked: adopt one another process stored, else sign out
+      } catch let error as AuthError where error.kind == .signedOut || error.kind == .notInvited {
+        // the token was used or revoked, or the account is gone: adopt one another process
+        // stored, else sign out
         if let stored = try? store.load(), stored.refreshToken != session.refreshToken {
           publish(stored)
           return stored

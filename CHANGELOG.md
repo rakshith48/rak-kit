@@ -3,6 +3,12 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.2.1 (2026-11-29)
+
+### Fixed
+- A refresh refused because the account no longer exists (`user_not_found`) signs out, like a
+  revoked refresh token, instead of keeping a session that every call then fails with.
+
 ## 0.2.0 (2026-11-29)
 
 ### Breaking

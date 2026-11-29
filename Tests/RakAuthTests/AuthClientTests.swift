@@ -207,6 +207,17 @@ import Testing
     #expect(session.userId == stale.userId, "the app didn't sign out over the rotation")
   }
 
+  @Test func aRefreshForADeletedAccountSignsOut() async throws {
+    server.expiresIn = 30
+    let store = InMemorySessionStore()
+    let auth = try FakeAuth.client(server: server, signedInAs: "person@example.test", store: store)
+    server.script("/auth/v1/token", .init(404, #"{"code":404,"error_code":"user_not_found","msg":"User not found"}"#))
+    let error = await #expect(throws: AuthError.self) { try await auth.validSession() }
+    #expect(error?.kind == .signedOut)
+    #expect(await auth.currentSession() == nil)
+    #expect(try store.load() == nil)
+  }
+
   @Test func aTransientRefreshFailureKeepsTheSession() async throws {
     server.expiresIn = 30
     let auth = try FakeAuth.client(server: server, signedInAs: "person@example.test")

@@ -11,9 +11,11 @@ secrets='eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|sb_(secret|publishable)_[A-Za
 email='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
 allowed_email='@(example\.(com|org|net)|[A-Za-z0-9.-]+\.(test|example)|users\.noreply\.github\.com)\b'
 
-scan() { # reads text on stdin, prints offending lines
-  grep -EnI "$secrets" || true
-  grep -EoI "$email" | grep -Ev "$allowed_email" || true
+scan() { # reads text on stdin, prints what offends
+  local text
+  text=$(cat)
+  printf '%s\n' "$text" | grep -EoI "$secrets" || true
+  printf '%s\n' "$text" | grep -EoI "$email" | grep -Ev "$allowed_email" || true
 }
 
 found=$(git ls-files -z | grep -zv '^scripts/check-public.sh$' | xargs -0 cat -- 2>/dev/null | scan)

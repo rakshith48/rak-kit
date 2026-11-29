@@ -3,6 +3,17 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.5.0 (2026-11-29)
+
+### Added
+- `AuthClient(…, admit:)`: an app's check on every new sign-in (code, link, Apple, password)
+  before the session is stored or published. Throwing refuses it: nothing is stored, no watcher
+  sees it, the session is revoked on the server (best effort) and the error is rethrown. For an
+  app whose data project admits fewer people than the identity project. Refreshes and
+  `linkApple` don't run it. A sign-in that a sign-out or a newer sign-in overtakes while the
+  check runs is revoked too, and the revoke survives a cancelled sign-in. Not breaking: `admit`
+  defaults to nil, and it comes before `now`, so a trailing closure is the check.
+
 ## 0.4.1 (2026-11-29)
 
 ### Changed

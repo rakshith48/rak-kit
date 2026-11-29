@@ -211,6 +211,39 @@ Deno.test("an identity outage is a 503, not a dead credential", async () => {
   assertEquals([res.status, res.headers.get("Retry-After")], [503, "30"]);
 });
 
+Deno.test("behind the apps' web origin, metadata and 401s name the URL the client connected to", async () => {
+  const { handle } = hub({});
+  const proxied = { ...env, PUBLIC_ORIGINS: "https://apps.example.com" };
+  const via = (path: string, host: string | null, init: RequestInit = {}) =>
+    handle(
+      new Request("https://hub.example.com" + path, {
+        ...init,
+        headers: { ...(host ? { "X-Forwarded-Host": host } : {}), ...(init.headers ?? {}) },
+      }),
+      proxied,
+    );
+  const md = await (await via("/.well-known/oauth-protected-resource/mcp", "apps.example.com")).json();
+  assertEquals(md.resource, "https://apps.example.com/mcp");
+  const challenge = await via("/mcp", "apps.example.com", { method: "POST", body: JSON.stringify(rpc(1, "ping")) });
+  assertEquals(challenge.status, 401);
+  assert(
+    challenge.headers.get("WWW-Authenticate")!.includes(
+      'resource_metadata="https://apps.example.com/.well-known/oauth-protected-resource/mcp"',
+    ),
+  );
+  for (const host of [null, "evil.example.com", "apps.example.com.evil.example"]) {
+    const own = await (await via("/mcp/.well-known/oauth-protected-resource", host)).json();
+    assertEquals(own.resource, "https://hub.example.com/mcp", String(host));
+  }
+  const plain = await handle(
+    new Request("https://hub.example.com/.well-known/oauth-protected-resource", {
+      headers: { "X-Forwarded-Host": "apps.example.com" },
+    }),
+    env,
+  );
+  assertEquals((await plain.json()).resource, "https://hub.example.com/mcp");
+});
+
 Deno.test("configuration and routing", () => {
   assertEquals(parseConfig(env).apps.length, 2);
   for (
@@ -220,6 +253,8 @@ Deno.test("configuration and routing", () => {
       { ...env, APPS: JSON.stringify([APPS[0], APPS[0]]) },
       { ...env, APPS: JSON.stringify([{ ...APPS[0], url: "http://x.example.com/mcp" }]) },
       { ...env, IDENTITY_ISSUER: "https://identity.example.com" },
+      { ...env, PUBLIC_ORIGINS: "http://apps.example.com" },
+      { ...env, PUBLIC_ORIGINS: "https://apps.example.com/mcp" },
     ]
   ) {
     let threw = false;

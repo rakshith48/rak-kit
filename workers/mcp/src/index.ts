@@ -27,6 +27,7 @@ import {
   ok,
   parseConfig,
   prefixTools,
+  publicOrigin,
   readReply,
   route,
   rpcError,
@@ -38,6 +39,7 @@ import {
 export interface Env {
   APPS?: string;
   IDENTITY_ISSUER?: string;
+  PUBLIC_ORIGINS?: string;
 }
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -57,7 +59,7 @@ const log = (stage: string, data: Record<string, unknown>) =>
 export function createHandler(fetcher: Fetch = (input, init) => fetch(input, init)) {
   let cached: { key: string; config: Config; verify: VerifyToken } | undefined;
   const setup = (env: Env) => {
-    const key = `${env.APPS}|${env.IDENTITY_ISSUER}`;
+    const key = `${env.APPS}|${env.IDENTITY_ISSUER}|${env.PUBLIC_ORIGINS}`;
     if (cached?.key !== key) {
       const config = parseConfig(env);
       cached = {
@@ -77,8 +79,9 @@ export function createHandler(fetcher: Fetch = (input, init) => fetch(input, ini
     const url = new URL(req.url);
     if (url.pathname === "/mcp/") url.pathname = "/mcp";
     const { config, verify } = setup(env);
-    const resource = `${url.origin}/mcp`;
-    const metadataUrl = `${url.origin}/.well-known/oauth-protected-resource/mcp`;
+    const origin = publicOrigin(url.origin, req.headers.get("X-Forwarded-Host"), config.publicOrigins);
+    const resource = `${origin}/mcp`;
+    const metadataUrl = `${origin}/.well-known/oauth-protected-resource/mcp`;
 
     if (METADATA_PATHS.has(url.pathname)) {
       if (req.method === "OPTIONS") return metadataPreflight();

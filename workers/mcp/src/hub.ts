@@ -17,10 +17,12 @@ export interface Config {
   apps: App[];
   /** The identity project's Auth URL: the authorization server, and the only issuer trusted. */
   identityIssuer: string;
+  /** Origins that proxy to the hub (an external rewrite on the apps' web origin), from PUBLIC_ORIGINS. */
+  publicOrigins: string[];
 }
 
 /** Reads the deploy-time configuration (Worker vars APPS and IDENTITY_ISSUER); throws on anything off. */
-export function parseConfig(env: { APPS?: string; IDENTITY_ISSUER?: string }): Config {
+export function parseConfig(env: { APPS?: string; IDENTITY_ISSUER?: string; PUBLIC_ORIGINS?: string }): Config {
   const apps = JSON.parse(env.APPS ?? "[]") as App[];
   if (!Array.isArray(apps) || !apps.length) throw new Error("APPS must list at least one app");
   const seen = new Set<string>();
@@ -35,7 +37,26 @@ export function parseConfig(env: { APPS?: string; IDENTITY_ISSUER?: string }): C
   }
   const identityIssuer = (env.IDENTITY_ISSUER ?? "").replace(/\/+$/, "");
   if (!/^https:\/\/[^/]+\/auth\/v1$/.test(identityIssuer)) throw new Error("IDENTITY_ISSUER must be an https Auth URL");
-  return { apps, identityIssuer };
+  const publicOrigins = (env.PUBLIC_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  for (const origin of publicOrigins) {
+    if (!/^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(origin)) {
+      throw new Error(`PUBLIC_ORIGINS must be https origins: ${origin}`);
+    }
+  }
+  return { apps, identityIssuer, publicOrigins };
+}
+
+/**
+ * The origin a client reached the hub on. A proxy on one of PUBLIC_ORIGINS (Vercel's external
+ * rewrite on the apps' web origin) sends the hub its own host in Host and the client's in
+ * X-Forwarded-Host; the protected-resource metadata must name the URL the client connected to, or
+ * MCP clients refuse it. Any other forwarded host is ignored, so the hub's own URL keeps naming
+ * itself.
+ */
+export function publicOrigin(requestOrigin: string, forwardedHost: string | null, publicOrigins: string[]): string {
+  const host = forwardedHost?.split(",")[0].trim().toLowerCase();
+  const claimed = host ? `https://${host}` : null;
+  return claimed && publicOrigins.includes(claimed) ? claimed : requestOrigin;
 }
 
 export type JsonRpcId = string | number;

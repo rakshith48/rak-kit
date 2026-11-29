@@ -3,6 +3,13 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.6.3 (2026-11-29)
+
+### Changed
+- `grak` auth profile (the identity project): Sign in with Apple also accepts GRak Reader's bundle ID,
+  `com.rakshith.grakreader`, as an additional Apple client ID, for GRak's native sign-in through RakAuth. Tempo's stays
+  the primary one. Nothing else changes; an Apple ID still signs in only to an account that already exists.
+
 ## 0.6.2 (2026-11-29)
 
 ### Fixed

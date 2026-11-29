@@ -30,7 +30,8 @@
   "apple": {
     "enabled": true,
     "clientIds": [
-      "com.rakshith.tempo"
+      "com.rakshith.tempo",
+      "com.rakshith.grakreader"
     ]
   },
   "templates": {

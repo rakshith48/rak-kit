@@ -167,22 +167,32 @@ if (CAPS) {
 }
 
 for (const url of (DIRECT_URLS ?? "").split(",").filter(Boolean)) {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${provider.store.tokens.access_token}`,
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      "MCP-Protocol-Version": "2025-11-25",
-    },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-  });
-  const body = await res.text();
-  check(
-    `the app's own endpoint takes the hub's token: ${new URL(url).pathname}`,
-    res.status === 200 && body.includes('"tools"'),
-    `status ${res.status}`,
-  );
+  const label = `the app's own endpoint takes the hub's token: ${new URL(url).pathname}`;
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${provider.store.tokens.access_token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-11-25",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    const body = await res.text();
+    const json = (res.headers.get("content-type") ?? "").includes("text/event-stream")
+      ? body.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).at(-1)
+      : body;
+    let reply;
+    try {
+      reply = JSON.parse(json ?? "");
+    } catch {
+      reply = null;
+    }
+    check(label, res.status === 200 && Array.isArray(reply?.result?.tools), `status ${res.status}`);
+  } catch (e) {
+    check(label, false, e instanceof Error ? e.message : "fetch failed");
+  }
 }
 
 await client.close();

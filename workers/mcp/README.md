@@ -53,9 +53,10 @@ must accept identity-issuer tokens (the kit's `createTokenVerifier` in `deno/mcp
 `e2e/e2e.mjs` drives the deployed hub with the official MCP SDK client. It runs discovery, client registration, one
 consent (approved through the identity project's consent API, as the consent page does), the token exchange,
 `tools/list` with every prefix, and a read and a write per app. With `CAPS=1` it also checks that each app's write cap
-still trips through the hub. Use a test user's session only:
+still trips through the hub. With `DIRECT_URLS` it checks that each app's own endpoint takes the same token, so clients
+connected straight to an app keep working. Use a test user's session only:
 
 ```sh
 cd e2e && npm ci
-HUB_URL=… IDENTITY_URL=https://<ref>.supabase.co IDENTITY_ANON_KEY=… USER_TOKEN=… [CAPS=1] node e2e.mjs
+HUB_URL=… IDENTITY_URL=https://<ref>.supabase.co IDENTITY_ANON_KEY=… USER_TOKEN=… [CAPS=1] [DIRECT_URLS=<app mcp url>,…] node e2e.mjs
 ```

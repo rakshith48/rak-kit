@@ -3,6 +3,13 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## Unreleased
+
+### Changed
+- `grak` auth profile (the identity project for every app): sign-up closed (`disableSignup`), so
+  only people `people.ts` adds can sign in; `tempo://auth-callback` on the redirect allowlist;
+  Sign in with Apple on, with Tempo's bundle ID as its client ID, for Tempo's native sign-in.
+
 ## 0.2.0 (2026-11-29)
 
 ### Breaking

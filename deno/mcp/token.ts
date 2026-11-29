@@ -5,9 +5,14 @@
 //
 // Checks, in order: three base64url parts; alg ES256 or RS256 with a kid (legacy HS256 tokens are
 // refused); iss is one of the trusted issuers (exact match); the signature verifies with that
-// issuer's key for the kid (JWKS fetched on demand, cached, refetched once for an unknown kid);
-// exp and nbf with a small clock skew; aud contains the audience; role; a sub; and, when asked,
-// an OAuth client_id (only tokens minted through a consent screen carry one).
+// issuer's key for the kid (JWKS fetched on demand with a timeout, cached, refetched for an unknown
+// kid at most every 30 s, successful or not); exp and nbf with a small clock skew; aud contains the
+// audience; role; a sub; and, when asked, an OAuth client_id (only tokens minted through a consent
+// screen carry one).
+//
+// Every Supabase project puts the same aud and role on its tokens, so a verified token says only
+// which project and which user: authorise the (iss, sub) pair yourself. Token strings aren't
+// canonical (equivalent signatures verify), so never key a cache or a revocation list on one.
 
 export interface TrustedIssuer {
   /** The Auth URL, `https://<ref>.supabase.co/auth/v1`, exactly as tokens carry it in `iss`. */
@@ -30,6 +35,8 @@ export interface VerifierOptions {
   clockSkewSeconds?: number;
   /** How long fetched keys are trusted before a refetch. Defaults to 10 minutes. */
   jwksTtlSeconds?: number;
+  /** A JWKS fetch slower than this fails. Defaults to 5 seconds. */
+  jwksTimeoutMs?: number;
 }
 
 export interface Claims {
@@ -73,18 +80,25 @@ const ALGORITHMS: Record<
 };
 
 const REFETCH_COOLDOWN_SECONDS = 30;
+const MAX_TOKEN_LENGTH = 16_384;
 
 interface KeySet {
   keys: Map<string, { alg: string; key: CryptoKey }>;
+  /** The last fetch attempt, successful or not, so a down issuer isn't hammered either. */
+  triedAt: number;
   fetchedAt: number;
   inflight?: Promise<void>;
 }
+
+const isLocal = (host: string) => host === "localhost" || host === "127.0.0.1";
 
 export function createTokenVerifier(options: VerifierOptions): VerifyToken {
   if (!options.issuers.length) throw new Error("trust at least one issuer");
   const issuers = new Map(options.issuers.map((i) => {
     const issuer = i.issuer.replace(/\/+$/, "");
-    if (!/^https?:\/\/[^/]+\/auth\/v1$/.test(issuer)) throw new Error(`not a Supabase Auth URL: ${i.issuer}`);
+    const match = /^(https?):\/\/([^/:]+)(:\d+)?\/auth\/v1$/.exec(issuer);
+    if (!match) throw new Error(`not a Supabase Auth URL: ${i.issuer}`);
+    if (match[1] === "http" && !isLocal(match[2])) throw new Error(`a remote issuer must use https: ${i.issuer}`);
     return [issuer, i.jwksUrl ?? `${issuer}/.well-known/jwks.json`];
   }));
   const audience = options.audience ?? "authenticated";
@@ -96,13 +110,23 @@ export function createTokenVerifier(options: VerifierOptions): VerifyToken {
   const sets = new Map<string, KeySet>();
 
   async function load(url: string, set: KeySet): Promise<void> {
-    const response = await fetcher(url, { headers: { Accept: "application/json" } });
-    if (!response.ok) throw new TokenError(`the issuer's keys are unavailable (${response.status})`);
-    const body = await response.json() as { keys?: (JsonWebKey & { kid?: string; alg?: string })[] };
+    set.triedAt = now();
+    let body: { keys?: (JsonWebKey & { kid?: string; alg?: string })[] };
+    try {
+      const response = await fetcher(url, {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(options.jwksTimeoutMs ?? 5000),
+      });
+      if (!response.ok) throw new TokenError(`the issuer's keys are unavailable (${response.status})`);
+      body = await response.json();
+    } catch (error) {
+      if (error instanceof TokenError) throw error;
+      throw new TokenError("the issuer's keys are unavailable");
+    }
     const keys = new Map<string, { alg: string; key: CryptoKey }>();
     for (const jwk of body.keys ?? []) {
       const alg = jwk.alg ?? (jwk.kty === "EC" ? "ES256" : jwk.kty === "RSA" ? "RS256" : "");
-      const params = ALGORITHMS[alg];
+      const params = Object.hasOwn(ALGORITHMS, alg) ? ALGORITHMS[alg] : undefined;
       if (!jwk.kid || !params || (alg === "ES256" && jwk.crv !== "P-256")) continue;
       const { kid: _kid, alg: _alg, key_ops: _ops, use: _use, ...material } = jwk as Record<string, unknown>;
       try {
@@ -121,11 +145,16 @@ export function createTokenVerifier(options: VerifierOptions): VerifyToken {
   async function keyFor(iss: string, kid: string, alg: string): Promise<CryptoKey> {
     const url = issuers.get(iss)!;
     let set = sets.get(iss);
-    if (!set) sets.set(iss, set = { keys: new Map(), fetchedAt: -Infinity });
-    const age = now() - set.fetchedAt;
-    if (age > ttl || (!set.keys.has(kid) && age > REFETCH_COOLDOWN_SECONDS)) {
+    if (!set) sets.set(iss, set = { keys: new Map(), triedAt: -Infinity, fetchedAt: -Infinity });
+    const sinceTry = now() - set.triedAt;
+    const stale = now() - set.fetchedAt > ttl || !set.keys.has(kid);
+    if (stale && sinceTry > REFETCH_COOLDOWN_SECONDS) {
       set.inflight ??= load(url, set).finally(() => set!.inflight = undefined);
-      await set.inflight;
+      try {
+        await set.inflight;
+      } catch (error) {
+        if (!set.keys.has(kid)) throw error;
+      }
     }
     const entry = set.keys.get(kid);
     if (!entry) throw new TokenError("no key of the issuer matches the token's kid");
@@ -134,15 +163,17 @@ export function createTokenVerifier(options: VerifierOptions): VerifyToken {
   }
 
   return async (token: string): Promise<Claims> => {
+    if (token.length > MAX_TOKEN_LENGTH) throw new TokenError("not a JWT");
     const parts = token.split(".");
     if (parts.length !== 3) throw new TokenError("not a JWT");
-    const header = decodeJSON(parts[0]) as { alg?: unknown; kid?: unknown } | null;
+    const header = decodeJSON(parts[0]) as { alg?: unknown; kid?: unknown; crit?: unknown } | null;
     const claims = decodeJSON(parts[1]) as Partial<Claims> | null;
     const signature = decodeBytes(parts[2]);
     if (!header || !claims || !signature) throw new TokenError("not a JWT");
     const alg = typeof header.alg === "string" ? header.alg : "";
-    if (!ALGORITHMS[alg]) throw new TokenError("the token isn't signed with ES256 or RS256");
+    if (!Object.hasOwn(ALGORITHMS, alg)) throw new TokenError("the token isn't signed with ES256 or RS256");
     if (typeof header.kid !== "string" || !header.kid) throw new TokenError("the token has no kid");
+    if (header.crit !== undefined) throw new TokenError("the token has critical header parameters");
     if (typeof claims.iss !== "string" || !issuers.has(claims.iss)) {
       throw new TokenError("the token's issuer isn't trusted");
     }
@@ -154,7 +185,9 @@ export function createTokenVerifier(options: VerifierOptions): VerifyToken {
     }
     const t = now();
     if (typeof claims.exp !== "number" || claims.exp <= t - skew) throw new TokenError("the token has expired");
-    if (typeof claims.nbf === "number" && claims.nbf > t + skew) throw new TokenError("the token isn't valid yet");
+    if (claims.nbf !== undefined && (typeof claims.nbf !== "number" || claims.nbf > t + skew)) {
+      throw new TokenError("the token isn't valid yet");
+    }
     const auds = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
     if (!auds.includes(audience)) throw new TokenError("the token is for another audience");
     if (claims.role !== role) throw new TokenError("the token's role isn't allowed");

@@ -29,6 +29,11 @@ const claims = await verify(bearer(req) ?? ""); // throws TokenError with a reas
 
 Apps copy a tagged version with [`scripts/kit-sync.sh`](../scripts/kit-sync.sh) into `supabase/functions/_kit/` (the
 `.ts` files without tests, plus a `VERSION` file naming the tag and its commit), and check the copy in CI with
-`kit-sync.sh --check`. Supabase's bundler then needs nothing new, and a broken kit can't reach a deploy by itself.
+`kit-sync.sh --check`; fetch the script by commit, not by tag. Supabase's bundler then needs nothing new, and a broken
+kit can't reach a deploy by itself.
+
+A verified token says which project and which user, nothing more: every Supabase project puts the same `aud` and `role`
+on its tokens, so authorise the `(iss, sub)` pair yourself (an app's database does, with the same user id in each
+project).
 
 Tests: `cd deno && deno task check` (fmt, lint, type check, tests; no network).

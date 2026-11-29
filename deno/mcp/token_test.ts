@@ -143,8 +143,52 @@ Deno.test("an issuer whose keys can't be fetched refuses its tokens", async () =
   await refused(verify(await sign(a, claims())), "unavailable (503)");
 });
 
-Deno.test("refuses a configuration that isn't a Supabase Auth URL", () => {
-  for (const issuer of ["https://example.com", "ftp://x.supabase.co/auth/v1"]) {
+Deno.test("a hung or failing JWKS fetch times out, waits out the cooldown and keeps cached keys", async () => {
+  const a = await keypair("a1");
+  let clock = NOW;
+  let mode: "ok" | "hang" | "down" = "ok";
+  let calls = 0;
+  const verify = createTokenVerifier({
+    issuers: [{ issuer: A }],
+    now: () => clock,
+    jwksTimeoutMs: 50,
+    fetch: (_url: string, init?: RequestInit) => {
+      calls++;
+      if (mode === "ok") return Promise.resolve(Response.json({ keys: [a.jwk] }));
+      if (mode === "down") return Promise.reject(new TypeError("network"));
+      return new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+    },
+  });
+  const token = await sign(a, claims({ exp: NOW + 7200 }));
+  await verify(token);
+  mode = "hang";
+  clock += 601;
+  assertEquals((await verify(token)).sub, SUB, "a stale key still verifies when the refetch hangs");
+  const other = await sign(await keypair("a9"), claims({ exp: NOW + 7200 }));
+  await refused(verify(other), "kid");
+  mode = "down";
+  clock += 31;
+  await refused(verify(other), "keys are unavailable");
+  const before = calls;
+  for (let i = 0; i < 5; i++) await refused(verify(other), "kid");
+  assertEquals(calls, before, "no refetch inside the cooldown after a failure");
+});
+
+Deno.test("refuses critical header parameters, a bad nbf, prototype names as alg, and huge tokens", async () => {
+  const { a, verify, fetched } = await setup();
+  await refused(verify(await sign(a, claims(), { crit: ["exp"] })), "critical header");
+  await refused(verify(await sign(a, claims({ nbf: "soon" }))), "isn't valid yet");
+  const s = (await sign(a, claims())).split(".")[2];
+  for (const alg of ["constructor", "toString", "__proto__"]) {
+    await refused(verify(`${enc({ alg, kid: "a1" })}.${enc(claims())}.${s}`), "ES256 or RS256");
+  }
+  assertEquals(fetched.length, 1, "only the well-formed token fetched keys");
+  await refused(verify("a".repeat(20_000)), "not a JWT");
+});
+
+Deno.test("refuses a configuration that isn't a Supabase Auth URL, or a remote one over http", () => {
+  createTokenVerifier({ issuers: [{ issuer: "http://127.0.0.1:54321/auth/v1" }] });
+  for (const issuer of ["https://example.com", "ftp://x.example.com/auth/v1", "http://x.example.com/auth/v1"]) {
     let threw = false;
     try {
       createTokenVerifier({ issuers: [{ issuer }] });

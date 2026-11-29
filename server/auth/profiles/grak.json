@@ -1,0 +1,37 @@
+{
+  "name": "grak",
+  "sender": {
+    "local": "grak",
+    "name": "GRak Reader"
+  },
+  "smtp": {
+    "host": "smtp.mailgun.org",
+    "port": 587,
+    "userLocal": "grak-auth"
+  },
+  "otpLength": 6,
+  "otpExpirySeconds": 3600,
+  "emailsPerHour": 30,
+  "disableSignup": false,
+  "siteURL": "https://reader.rakramprakash.com",
+  "redirectURLs": [
+    "grakreader://login-callback",
+    "https://grak-reader.vercel.app/**",
+    "https://reader.rakramprakash.com/**"
+  ],
+  "oauthServer": {
+    "enabled": true,
+    "authorizationPath": "/oauth/consent",
+    "dynamicRegistration": true
+  },
+  "apple": {
+    "enabled": false,
+    "clientIds": []
+  },
+  "templates": {
+    "magic_link": {
+      "subject": "Your sign-in link",
+      "file": "grak/magic_link.html"
+    }
+  }
+}

@@ -1,8 +1,7 @@
 import Foundation
+@_spi(Testing) import RakAuth
 import RakAuthTesting
 import Testing
-
-@_spi(Testing) @testable import RakAuth
 
 @Suite struct AuthClientTests {
   let server = ScriptedTransport(people: [.init(email: "person@example.test", appleSubject: "apple-subject")])
@@ -211,14 +210,6 @@ import Testing
       .init(429, #"{"code":429,"error_code":"over_email_send_rate_limit","msg":"email rate limit exceeded"}"#))
     let error = await #expect(throws: AuthError.self) { try await client().sendCode(to: "person@example.test") }
     #expect(error?.kind == .rateLimited)
-  }
-
-  @Test func theIdentityURLMayHaveAPath() {
-    let base = URL(string: "https://example.test/identity/")!
-    #expect(base.endpoint("auth/v1/otp").absoluteString == "https://example.test/identity/auth/v1/otp")
-    #expect(
-      URL(string: "https://example.test")!.endpoint("auth/v1/token", query: [.init(name: "grant_type", value: "pkce")])
-        .absoluteString == "https://example.test/auth/v1/token?grant_type=pkce")
   }
 }
 

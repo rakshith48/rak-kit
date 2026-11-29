@@ -54,6 +54,9 @@ let auth = AuthClient(
   config: config,
   store: KeychainSessionStore(service: "com.example.myapp.auth"),
   logger: .system(subsystem: "com.example.myapp"))
+// optional, for a data project that has fewer people than the identity project:
+// AuthClient(…, admit: { session in /* refuse with an AuthError */ }) checks each new sign-in
+// before it's stored; call the data project with session.accessToken there
 let data = DataClient(
   dataURL: URL(string: "https://<data-ref>.supabase.co")!, publishableKey: "<data publishable key>", auth: auth)
 ```

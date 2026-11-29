@@ -3,6 +3,17 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.4.0 (2026-11-29)
+
+### Added
+- `workers/mcp`: rak-mcp, one MCP server for every app. It checks identity-issuer OAuth tokens,
+  lists each app's tools with the app's prefix, and passes the caller's own token to the app's
+  MCP function. It stores no tokens, and each app keeps its own checks and write caps. It ships
+  with an end-to-end proof that uses the MCP SDK client.
+- `deno/mcp`: `corsHeaders(origin)` for browser MCP clients on allowed origins.
+  `TokenError.transient` is true when the issuer's keys couldn't be fetched, so a server can
+  answer 503 instead of a 401 that makes clients drop a good credential.
+
 ## 0.3.0 (2026-11-29)
 
 ### Added

@@ -1,0 +1,9 @@
+{
+  "name": "rak-mcp-e2e",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end proof for the rak-mcp hub with the official MCP SDK client.",
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.4.0"
+  }
+}

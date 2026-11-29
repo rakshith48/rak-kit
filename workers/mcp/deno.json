@@ -1,0 +1,7 @@
+{
+  "fmt": { "lineWidth": 120 },
+  "lint": { "rules": { "tags": ["recommended"] }, "exclude": ["e2e/node_modules/"] },
+  "tasks": {
+    "check": "deno fmt --check && deno lint && deno check src/*.ts *.ts && deno test"
+  }
+}

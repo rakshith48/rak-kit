@@ -51,6 +51,9 @@ jobs:
           deno-version: v2.x
       - working-directory: deno
         run: deno task check
+      - name: rak-mcp hub (workers/mcp)
+        working-directory: workers/mcp
+        run: deno task check
 
   linux:
     name: Swift (Linux) · lint + test

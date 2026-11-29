@@ -9,4 +9,11 @@ export {
   type VerifierOptions,
   type VerifyToken,
 } from "./token.ts";
-export { AI_CLIENT_HOSTS, metadataPreflight, originAllowed, protectedResourceMetadata, unauthorized } from "./http.ts";
+export {
+  AI_CLIENT_HOSTS,
+  corsHeaders,
+  metadataPreflight,
+  originAllowed,
+  protectedResourceMetadata,
+  unauthorized,
+} from "./http.ts";

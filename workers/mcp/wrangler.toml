@@ -1,0 +1,11 @@
+# rak-mcp: the one MCP server for every app (workers/mcp/README.md). Free plan. The app registry
+# and the identity issuer are set at deploy time, never committed:
+#   npx wrangler deploy --var APPS:'[…]' --var IDENTITY_ISSUER:https://<ref>.supabase.co/auth/v1
+name = "rak-mcp"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = true
+preview_urls = false
+
+[observability]
+enabled = true

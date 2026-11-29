@@ -54,7 +54,8 @@ export interface Claims {
 
 /** A refused token. `reason` is safe to show the caller; it never contains the token. */
 export class TokenError extends Error {
-  constructor(readonly reason: string) {
+  /** transient: the token may be fine but the issuer's keys couldn't be fetched; answer 503, not 401. */
+  constructor(readonly reason: string, readonly transient = false) {
     super(reason);
     this.name = "TokenError";
   }
@@ -117,11 +118,11 @@ export function createTokenVerifier(options: VerifierOptions): VerifyToken {
         headers: { Accept: "application/json" },
         signal: AbortSignal.timeout(options.jwksTimeoutMs ?? 5000),
       });
-      if (!response.ok) throw new TokenError(`the issuer's keys are unavailable (${response.status})`);
+      if (!response.ok) throw new TokenError(`the issuer's keys are unavailable (${response.status})`, true);
       body = await response.json();
     } catch (error) {
       if (error instanceof TokenError) throw error;
-      throw new TokenError("the issuer's keys are unavailable");
+      throw new TokenError("the issuer's keys are unavailable", true);
     }
     const keys = new Map<string, { alg: string; key: CryptoKey }>();
     for (const jwk of body.keys ?? []) {

@@ -51,6 +51,23 @@ export function unauthorized(resourceMetadataUrl: string, description?: string):
 }
 
 /**
+ * CORS for a browser MCP client on an allowed origin, for its preflight and every response (401s
+ * included, with WWW-Authenticate readable). Empty for any other origin and for server-side calls.
+ */
+export function corsHeaders(origin: string | null, hosts: readonly string[] = AI_CLIENT_HOSTS): Record<string, string> {
+  if (origin === null || !originAllowed(origin, hosts)) return {};
+  return {
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers":
+      "authorization, content-type, accept, mcp-protocol-version, mcp-session-id, last-event-id",
+    "Access-Control-Expose-Headers": "WWW-Authenticate, Mcp-Session-Id",
+    "Access-Control-Max-Age": "86400",
+    Vary: "Origin",
+  };
+}
+
+/**
  * Whether a request's Origin may call the server: none (a server-side client), localhost, or
  * https on one of `hosts` or a subdomain of one.
  */

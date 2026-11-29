@@ -26,6 +26,9 @@ import Testing
       .identityLinkedElsewhere
     ),
     (422, #"{"error_code":"identity_already_exists","msg":"Identity is already linked"}"#, .identityAlreadyLinked),
+    (422, #"{"error_code":"identity_already_exists","msg":"Identity is linked elsewhere"}"#, .identityLinkedElsewhere),
+    (422, #"{"msg":"Identity is already linked to another user"}"#, .identityLinkedElsewhere),
+    (422, #"{"msg":"Identity is already linked"}"#, .identityAlreadyLinked),
     (500, #"{"msg":"Database error"}"#, .server(500)),
     (502, "<html>bad gateway</html>", .server(502)),
   ])

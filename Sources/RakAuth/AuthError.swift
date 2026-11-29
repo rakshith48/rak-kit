@@ -108,7 +108,7 @@ public struct AuthError: Error, Hashable, Sendable {
     case "email_address_invalid":
       kind = .invalidEmail
     case "identity_already_exists":
-      kind = lower.contains("another user") ? .identityLinkedElsewhere : .identityAlreadyLinked
+      kind = lower.hasSuffix("is already linked") ? .identityAlreadyLinked : .identityLinkedElsewhere
     default:
       if lower.contains("signups not allowed") || lower.contains("signup is disabled") {
         kind = .notInvited

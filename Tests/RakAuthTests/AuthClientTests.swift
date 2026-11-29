@@ -125,16 +125,37 @@ import Testing
     #expect(linked.providers == ["email", "apple"])
     #expect(server.requests.last?.body["link_identity"] == "true")
     #expect(server.requests.last?.headers["authorization"]?.hasPrefix("Bearer access-") == true)
-    let again = await #expect(throws: AuthError.self) {
-      try await auth.linkApple(idToken: "relay-subject", nonce: "raw")
-    }
-    #expect(again?.kind == .identityAlreadyLinked)
+    let again = try await auth.linkApple(idToken: "relay-subject", nonce: "raw")
+    #expect(again.providers == ["email", "apple"], "linking again succeeds with current providers")
     let taken = await #expect(throws: AuthError.self) {
       try await auth.linkApple(idToken: "apple-subject", nonce: "raw")
     }
     #expect(taken?.kind == .identityLinkedElsewhere)
     let session = try await client().signInWithApple(idToken: "relay-subject", nonce: "raw")
     #expect(session.email == "relay@example.test", "the linked Apple ID now signs in to the account")
+  }
+
+  @Test func aSignOutDuringALinkWins() async throws {
+    server.add(.init(email: "relay@example.test"))
+    let gate = GatedTransport(server, holding: "/auth/v1/token")
+    let store = InMemorySessionStore()
+    try store.save(server.issueSession(for: "relay@example.test"))
+    let auth = AuthClient(config: FakeAuth.config(), store: store, transport: gate)
+    let link = Task { try await auth.linkApple(idToken: "relay-subject", nonce: "raw") }
+    await gate.waitUntilHeld()
+    await auth.signOut()
+    await gate.release()
+    _ = await link.result
+    #expect(await auth.currentSession() == nil)
+    #expect(try store.load() == nil)
+  }
+
+  @Test func aLinkWithAnExpiringTokenRefreshesFirst() async throws {
+    server.add(.init(email: "relay@example.test"))
+    server.expiresIn = 30
+    let auth = try FakeAuth.client(server: server, signedInAs: "relay@example.test")
+    _ = try await auth.linkApple(idToken: "relay-subject", nonce: "raw")
+    #expect(server.requests.map { $0.query["grant_type"] ?? $0.path } == ["refresh_token", "id_token"])
   }
 
   @Test func linkingNeedsASignedInAccount() async throws {

@@ -7,12 +7,15 @@
   /// and Sign in with Apple when the app has the capability. System components only; the
   /// primary action is a Liquid Glass button on the controls layer, tinted with the app's tint.
   ///
-  /// It only signs in. What happens next is the app's: `onSignedIn` runs whenever the client
-  /// reports a signed-in session, including one from the emailed link the app passed to
-  /// `AuthClient.handle(callback:)`. Put it in the app's own navigation or sheet.
+  /// It only signs in. What happens next is the app's: `onSignedIn` runs once, when the client goes
+  /// from signed out to signed in while the screen is showing, including through the emailed link
+  /// the app passed to `AuthClient.handle(callback:)`. An app that swaps this screen out on its own
+  /// auth state may remove it before `onSignedIn` runs, so act on that state instead. Put it in
+  /// the app's own navigation or sheet. A Sign in with Apple failure is reported as `.unexpected`
+  /// with its own message.
   ///
   /// Accessibility identifiers: `auth.signIn` (root), `auth.email`, `auth.sendCode`, `auth.code`,
-  /// `auth.verify`, `auth.changeEmail`, `auth.apple`, `auth.error`.
+  /// `auth.verify`, `auth.resend`, `auth.changeEmail`, `auth.apple`, `auth.error`.
   public struct RakSignInView: View {
     let auth: AuthClient
     let appName: String
@@ -27,7 +30,8 @@
     @State private var sentTo: String?
     @State private var working = false
     @State private var error: AuthError?
-    @State private var nonce = AppleSignInNonce()
+    @State private var done = false
+    @State private var nonce: AppleSignInNonce?
     @FocusState private var focus: Field?
 
     enum Field { case email, code }
@@ -61,13 +65,13 @@
           Section {
             Label(describe(error), systemImage: "exclamationmark.triangle")
               .foregroundStyle(.red)
+              .accessibilityElement(children: .combine)
               .accessibilityIdentifier("auth.error")
           }
         }
       }
       .safeAreaInset(edge: .bottom) { primaryButton }
       .task { await followSignIn() }
-      .onAppear { focus = sentTo == nil ? .email : .code }
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("auth.signIn")
     }
@@ -81,7 +85,6 @@
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
         .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets())
       }
     }
 
@@ -95,6 +98,8 @@
           .submitLabel(.send)
           .onSubmit { send() }
           .focused($focus, equals: .email)
+          .onAppear { focus = .email }
+          .onChange(of: email) { error = nil }
           .accessibilityIdentifier("auth.email")
       } footer: {
         Text("We'll email you a sign-in code. No password.")
@@ -108,15 +113,18 @@
 
     private var appleButton: some View {
       SignInWithAppleButton(.signIn) { request in
-        nonce = AppleSignInNonce()
+        let fresh = AppleSignInNonce()
+        nonce = fresh
         request.requestedScopes = [.email]
-        request.nonce = nonce.hashed
+        request.nonce = fresh.hashed
       } onCompletion: { result in
         apple(result)
       }
       .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
       .frame(minHeight: 50)
+      .disabled(working || done)
       .listRowInsets(EdgeInsets())
+      .listRowBackground(Color.clear)
       .accessibilityIdentifier("auth.apple")
     }
 
@@ -127,6 +135,8 @@
           .keyboardType(.numberPad)
           .font(.title2.monospacedDigit())
           .focused($focus, equals: .code)
+          .onAppear { focus = .code }
+          .onChange(of: code) { error = nil }
           .accessibilityIdentifier("auth.code")
       } header: {
         Text("Check \(sentTo)")
@@ -134,12 +144,15 @@
         Text("Enter the code from the email, or open its link on this iPhone.")
       }
       Section {
+        Button("Send a new code") { resend(to: sentTo) }
+          .disabled(working || done)
+          .accessibilityIdentifier("auth.resend")
         Button("Use another email") {
           self.sentTo = nil
           code = ""
           error = nil
-          focus = .email
         }
+        .disabled(working || done)
         .accessibilityIdentifier("auth.changeEmail")
       }
     }
@@ -163,18 +176,26 @@
       .accessibilityIdentifier(sending ? "auth.sendCode" : "auth.verify")
     }
 
+    /// Calls `onSignedIn` once, on the change from signed out to signed in (not for a session
+    /// that was already there, nor for later refreshes).
     private func followSignIn() async {
+      var sawSignedOut = false
       for await state in await auth.state() {
-        guard case .signedIn = state, let session = await auth.currentSession() else { continue }
-        working = false
-        onSignedIn(session)
+        switch state {
+        case .signedOut, .unavailable:
+          sawSignedOut = true
+        case .signedIn:
+          guard sawSignedOut, !done, let session = await auth.currentSession() else { continue }
+          done = true
+          onSignedIn(session)
+        }
       }
     }
 
     private var canContinue: Bool {
-      guard !working else { return false }
+      guard !working, !done else { return false }
       return sentTo == nil
-        ? email.contains("@") : code.filter(\.isWholeNumber).count >= auth.config.otpDigits.lowerBound
+        ? email.contains("@") : code.filter { $0.isASCII && $0.isNumber }.count >= auth.config.otpDigits.lowerBound
     }
 
     private func send() {
@@ -183,7 +204,14 @@
       run {
         try await auth.sendCode(to: address)
         sentTo = address
-        focus = .code
+      }
+    }
+
+    private func resend(to address: String) {
+      guard !working, !done else { return }
+      run {
+        try await auth.sendCode(to: address)
+        code = ""
       }
     }
 
@@ -200,6 +228,7 @@
           error = AuthError(.unexpected, message: "Sign in with Apple didn't finish. Try again, or use your email.")
         }
       case .success(let authorization):
+        guard !working, !done, let nonce else { return }
         guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
           let token = credential.identityToken.flatMap({ String(data: $0, encoding: .utf8) })
         else {
@@ -215,10 +244,16 @@
       working = true
       error = nil
       Task {
-        do { try await work() } catch let failure as AuthError { error = failure } catch {
+        do {
+          try await work()
+        } catch let failure as AuthError {
+          error = failure
+        } catch is CancellationError {
+        } catch {
           self.error = AuthError(.unexpected)
         }
-        working = false
+        // after a sign-in the form stays disabled; the app moves on
+        if !done { working = false }
       }
     }
   }

@@ -29,7 +29,7 @@
         case .signedOut, .unavailable:
           #if os(iOS)
             RakSignInView(
-              auth: backend.auth, appName: "Sample", tagline: "Sign in to sync.", signInWithApple: true,
+              auth: backend.auth, appName: "Sample", tagline: "Sign in to sync.",
               describe: { $0.kind == .notInvited ? "Ask the owner to add you." : $0.message })
           #else
             Text("Sign in on your iPhone").accessibilityIdentifier("sample.signedOut")

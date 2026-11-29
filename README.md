@@ -100,7 +100,8 @@ RakSignInView(
 It's a `Form` with the email or code field, the system Sign in with Apple button and a Liquid
 Glass primary button pinned above the keyboard; it takes the app's tint. Embed it in your own
 sheet or navigation. UI tests find it by identifier: `auth.signIn` (root), `auth.email`,
-`auth.sendCode`, `auth.code`, `auth.verify`, `auth.changeEmail`, `auth.apple`, `auth.error`.
+`auth.sendCode`, `auth.code`, `auth.verify`, `auth.resend`, `auth.changeEmail`, `auth.apple`, `auth.error`.
+`onSignedIn` runs once, on the change from signed out to signed in while the screen shows.
 
 ### 4. Call your data
 

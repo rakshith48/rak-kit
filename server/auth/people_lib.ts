@@ -45,6 +45,9 @@ export function planAdd(email: string, identity: string, apps: string[], users: 
   );
   for (const app of apps) {
     const user = find(users[app], address);
+    if (!user && existing && users[app]?.some((u) => u.id === existing.id)) {
+      throw new Error(`${app} already has the ${identity} id under another email; fix that account first`);
+    }
     if (!user) {
       steps.push({
         kind: "create",

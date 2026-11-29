@@ -71,9 +71,38 @@ Deno.test("a change says what and, for a template, where", () => {
   assertEquals(describe([]), "no changes");
 });
 
-Deno.test("the password rides on the patch only when given", () => {
-  assertEquals("smtp_pass" in patchBody({ a: 1 }), false);
-  assertEquals(patchBody({ a: 1 }, "pw").smtp_pass, "pw");
+Deno.test("a patch carries only the keys that change, and the password only when given", () => {
+  const desired = desiredConfig(profile, { senderDomain: "mail.example.test" }, read);
+  const changes = diff({ ...desired, mailer_otp_length: 6 }, desired);
+  assertEquals(patchBody(desired, changes), { mailer_otp_length: 8 });
+  assertEquals(patchBody(desired, [], "pw"), { smtp_pass: "pw" });
+  assertEquals(patchBody(desired, changes, "pw"), { mailer_otp_length: 8, smtp_pass: "pw" });
+});
+
+Deno.test("a new SMTP login needs its password in the same patch", () => {
+  const desired = desiredConfig(profile, { senderDomain: "mail.example.test" }, read);
+  const changes = diff({ ...desired, smtp_user: "old@mail.example.test" }, desired);
+  assertThrows(() => patchBody(desired, changes), Error, "SMTP_PASS");
+  assertEquals(patchBody(desired, changes, "pw"), { smtp_user: "demo-auth@mail.example.test", smtp_pass: "pw" });
+});
+
+Deno.test("a profile can't clear the site URL, the SMTP host or the redirect allowlist", () => {
+  for (const broken of [{ siteURL: "" }, { redirectURLs: [] }, { smtp: { ...profile.smtp, host: "" } }]) {
+    assertThrows(() => desiredConfig({ ...profile, ...broken }, { senderDomain: "mail.example.test" }, read));
+  }
+});
+
+Deno.test("Apple off with no client IDs sets only the switch; Apple on needs one", () => {
+  const off = desiredConfig(
+    { ...profile, apple: { enabled: false, clientIds: [] } },
+    { senderDomain: "mail.example.test" },
+    read,
+  );
+  assertEquals(off.external_apple_enabled, false);
+  assertEquals("external_apple_client_id" in off || "external_apple_additional_client_ids" in off, false);
+  assertThrows(() =>
+    desiredConfig({ ...profile, apple: { enabled: true, clientIds: [] } }, { senderDomain: "mail.example.test" }, read)
+  );
 });
 
 Deno.test("capturing a project round-trips to an empty diff", () => {
@@ -90,9 +119,31 @@ Deno.test("capturing a project round-trips to an empty diff", () => {
   assertThrows(() => profileFrom("demo", current, "other.example.test"));
 });
 
-Deno.test("arguments", () => {
-  assertEquals(parseArgs(["list", "--apps", "a,b", "--dry-run", "--ref=x"]), {
-    flags: { apps: "a,b", "dry-run": true, ref: "x" },
-    positional: ["list"],
-  });
+Deno.test("arguments: known options and switches only", () => {
+  const spec = { options: ["apps", "ref"], switches: ["dry-run"] };
+  const parsed = parseArgs(["list", "--apps", "a,b", "--dry-run", "x@example.test", "--ref=x"], spec);
+  assertEquals(parsed.options, { apps: "a,b", ref: "x" });
+  assertEquals([...parsed.switches], ["dry-run"]);
+  assertEquals(parsed.positional, ["list", "x@example.test"], "a switch never swallows the next word");
+  assertThrows(() => parseArgs(["--apply"], spec), Error, "unknown flag --apply");
+  assertThrows(() => parseArgs(["--ref"], spec), Error, "needs a value");
+  assertThrows(() => parseArgs(["--ref", "--dry-run"], spec), Error, "needs a value");
+  assertThrows(() => parseArgs(["--dry-run=yes"], spec), Error, "takes no value");
+});
+
+Deno.test("every committed profile loads, and its emails carry the code and the link", async () => {
+  const here = new URL(".", import.meta.url);
+  for await (const entry of Deno.readDir(new URL("profiles/", here))) {
+    const committed: Profile = JSON.parse(await Deno.readTextFile(new URL(`profiles/${entry.name}`, here)));
+    const config = desiredConfig(
+      committed,
+      { senderDomain: "app.example.test" },
+      (file) => Deno.readTextFileSync(new URL(`templates/${file}`, here)),
+    );
+    for (const name of Object.keys(committed.templates)) {
+      const html = String(config[`mailer_templates_${name}_content`]);
+      assertEquals(html.includes("{{ .Token }}"), true, `${entry.name} ${name} has the code`);
+      assertEquals(html.includes("{{ .ConfirmationURL }}"), true, `${entry.name} ${name} has the link`);
+    }
+  }
 });

@@ -2,6 +2,6 @@
   "fmt": { "lineWidth": 120 },
   "lint": { "rules": { "tags": ["recommended"] } },
   "tasks": {
-    "check": "deno fmt --check && deno lint && deno check **/*.ts && deno test"
+    "check": "deno fmt --check && deno lint && deno check **/*.ts && deno test --allow-read=auth"
   }
 }

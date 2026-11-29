@@ -80,8 +80,8 @@ export class AuthAdmin {
     const all: AuthUser[] = [];
     for (let page = 1;; page++) {
       const body: { users: AuthUser[] } = await (await this.request(`/admin/users?page=${page}&per_page=1000`)).json();
+      if (!body.users.length) return all;
       all.push(...body.users);
-      if (body.users.length < 1000) return all;
     }
   }
 

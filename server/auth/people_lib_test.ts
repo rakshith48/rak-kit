@@ -34,6 +34,26 @@ Deno.test("an app user with another id is refused, not overwritten", () => {
   );
 });
 
+Deno.test("an app user the identity project lacks is left for a person to sort out", () => {
+  assertThrows(
+    () => planAdd("a@example.test", "grak", ["tempo"], { grak: [], tempo: [{ id, email: "a@example.test" }] }),
+    Error,
+    "by hand",
+  );
+});
+
+Deno.test("an identity id an app already uses under another email is refused before any write", () => {
+  assertThrows(
+    () =>
+      planAdd("a@example.test", "grak", ["tempo"], {
+        grak: [{ id, email: "a@example.test" }],
+        tempo: [{ id, email: "old@example.test" }],
+      }),
+    Error,
+    "another email",
+  );
+});
+
 Deno.test("adding someone who is everywhere changes nothing", () => {
   const users = { grak: [{ id, email: "a@example.test" }], tempo: [{ id, email: "a@example.test" }] };
   assertEquals(planAdd("a@example.test", "grak", ["tempo"], users).every((s) => s.kind === "keep"), true);

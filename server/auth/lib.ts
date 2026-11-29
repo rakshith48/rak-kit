@@ -37,6 +37,9 @@ export const SECRET_KEYS = new Set(["smtp_pass"]);
 /** The auth config keys this profile sets, with their values. `readTemplate` loads a file. */
 export function desiredConfig(profile: Profile, options: Options, readTemplate: (file: string) => string): Config {
   const domain = validDomain(options.senderDomain);
+  if (!profile.siteURL || !profile.smtp.host || !profile.redirectURLs.length) {
+    throw new Error("a profile needs a siteURL, an smtp.host and at least one redirect URL");
+  }
   const config: Config = {
     smtp_host: profile.smtp.host,
     smtp_port: String(profile.smtp.port),
@@ -58,9 +61,10 @@ export function desiredConfig(profile: Profile, options: Options, readTemplate: 
   }
   if (profile.apple) {
     const [primary, ...more] = profile.apple.clientIds;
+    if (profile.apple.enabled && !primary) throw new Error("Apple sign-in needs at least one client ID");
     config.external_apple_enabled = profile.apple.enabled;
-    config.external_apple_client_id = primary ?? null;
-    config.external_apple_additional_client_ids = more.length ? more.join(",") : null;
+    if (primary) config.external_apple_client_id = primary;
+    if (more.length) config.external_apple_additional_client_ids = more.join(",");
   }
   for (const [name, template] of Object.entries(profile.templates)) {
     if (!template) continue;
@@ -176,9 +180,20 @@ export function profileFrom(
   return { profile, templates };
 }
 
-/** The PATCH body: the desired keys, plus the SMTP password when one is given. */
-export function patchBody(desired: Config, smtpPass?: string): Config {
-  return smtpPass ? { ...desired, smtp_pass: smtpPass } : { ...desired };
+const SMTP_KEYS = new Set(["smtp_host", "smtp_port", "smtp_user"]);
+
+/**
+ * The PATCH body: only the keys that change, plus the SMTP password when one is given. A change
+ * to the SMTP server or login needs its password too, so the body never pairs a new login with
+ * an old password.
+ */
+export function patchBody(desired: Config, changes: Change[], smtpPass?: string): Config {
+  if (!smtpPass && changes.some((c) => SMTP_KEYS.has(c.key))) {
+    throw new Error("the SMTP server or login changes: pass its password in SMTP_PASS");
+  }
+  const body: Config = Object.fromEntries(changes.map((c) => [c.key, desired[c.key]]));
+  if (smtpPass) body.smtp_pass = smtpPass;
+  return body;
 }
 
 export function validDomain(domain: string): string {
@@ -193,9 +208,16 @@ export function validRef(ref: string): string {
   return ref;
 }
 
-/** `--name value` and `--flag` arguments, plus positionals. */
-export function parseArgs(args: string[]): { flags: Record<string, string | true>; positional: string[] } {
-  const flags: Record<string, string | true> = {};
+/**
+ * `--name value` options and `--switch` flags, plus positionals. Anything not in `spec` is an
+ * error, as is an option without a value or a switch given one.
+ */
+export function parseArgs(
+  args: string[],
+  spec: { options: string[]; switches: string[] },
+): { options: Record<string, string>; switches: Set<string>; positional: string[] } {
+  const options: Record<string, string> = {};
+  const switches = new Set<string>();
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -204,9 +226,16 @@ export function parseArgs(args: string[]): { flags: Record<string, string | true
       continue;
     }
     const [name, inline] = arg.slice(2).split("=", 2);
-    if (inline !== undefined) flags[name] = inline;
-    else if (i + 1 < args.length && !args[i + 1].startsWith("--")) flags[name] = args[++i];
-    else flags[name] = true;
+    if (spec.switches.includes(name)) {
+      if (inline !== undefined) throw new Error(`--${name} takes no value`);
+      switches.add(name);
+    } else if (spec.options.includes(name)) {
+      const value = inline ?? (args[i + 1]?.startsWith("--") ? undefined : args[++i]);
+      if (!value) throw new Error(`--${name} needs a value`);
+      options[name] = value;
+    } else {
+      throw new Error(`unknown flag --${name}`);
+    }
   }
-  return { flags, positional };
+  return { options, switches, positional };
 }

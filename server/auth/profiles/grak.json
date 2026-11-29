@@ -12,12 +12,13 @@
   "otpLength": 6,
   "otpExpirySeconds": 3600,
   "emailsPerHour": 30,
-  "disableSignup": false,
+  "disableSignup": true,
   "siteURL": "https://reader.rakramprakash.com",
   "redirectURLs": [
     "grakreader://login-callback",
     "https://grak-reader.vercel.app/**",
-    "https://reader.rakramprakash.com/**"
+    "https://reader.rakramprakash.com/**",
+    "tempo://auth-callback"
   ],
   "oauthServer": {
     "enabled": true,
@@ -25,8 +26,10 @@
     "dynamicRegistration": true
   },
   "apple": {
-    "enabled": false,
-    "clientIds": []
+    "enabled": true,
+    "clientIds": [
+      "com.rakshith.tempo"
+    ]
   },
   "templates": {
     "magic_link": {

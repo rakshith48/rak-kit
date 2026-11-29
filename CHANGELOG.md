@@ -3,6 +3,16 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.6.1 (2026-11-29)
+
+### Changed
+- `grak` auth profile (the identity project): Site URL `https://app.rakramprakash.com`, OAuth authorization path
+  `/account/oauth/consent` (rak-account). Supabase only accepts consent calls from the Site URL's origin, so the consent
+  page and the Site URL move together.
+- `tempo` auth profile: Site URL `https://app.rakramprakash.com` and authorization path
+  `/account/tempo/oauth/consent` (rak-account's older-project page) for clients still connected straight to Tempo; the
+  allowlist adds `https://app.rakramprakash.com/account/**`. `tempo.rakramprakash.com` redirects there.
+
 ## 0.6.0 (2026-11-29)
 
 ### Added

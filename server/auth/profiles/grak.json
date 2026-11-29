@@ -13,7 +13,7 @@
   "otpExpirySeconds": 3600,
   "emailsPerHour": 30,
   "disableSignup": true,
-  "siteURL": "https://reader.rakramprakash.com",
+  "siteURL": "https://app.rakramprakash.com",
   "redirectURLs": [
     "grakreader://login-callback",
     "https://grak-reader.vercel.app/**",
@@ -24,7 +24,7 @@
   ],
   "oauthServer": {
     "enabled": true,
-    "authorizationPath": "/oauth/consent",
+    "authorizationPath": "/account/oauth/consent",
     "dynamicRegistration": true
   },
   "apple": {

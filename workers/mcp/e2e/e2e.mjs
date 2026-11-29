@@ -1,17 +1,18 @@
 // End-to-end proof for the hub with the official MCP SDK client (plan §8 row 5): discovery,
 // dynamic client registration, one consent, token, tools/list with every app's prefix, a read and
-// a write per app, and (with CAPS=1) each app's own write cap still tripping through the hub.
+// a write per app, and (with CAPS=1) each app's own write cap still tripping through the hub. With
+// DIRECT_URLS, each app's own endpoint must also take the token the hub's client got.
 //
 //   HUB_URL=https://rak-mcp.<sub>.workers.dev/mcp \
 //   IDENTITY_URL=https://<ref>.supabase.co IDENTITY_ANON_KEY=… USER_TOKEN=<a test user's session> \
-//   [CAPS=1] node e2e.mjs
+//   [CAPS=1] [DIRECT_URLS=<app mcp url>,…] node e2e.mjs
 //
 // USER_TOKEN stands in for the person on the consent page: the script approves the authorization
 // through the identity project's consent API, as the page does. Only ever a test user's.
 // Prints a JSON summary of names and counts, never tokens or row contents.
 import { Client, StreamableHTTPClientTransport, UnauthorizedError } from "@modelcontextprotocol/client";
 
-const { HUB_URL, IDENTITY_URL, IDENTITY_ANON_KEY, USER_TOKEN, CAPS } = process.env;
+const { HUB_URL, IDENTITY_URL, IDENTITY_ANON_KEY, USER_TOKEN, CAPS, DIRECT_URLS } = process.env;
 for (const [k, v] of Object.entries({ HUB_URL, IDENTITY_URL, IDENTITY_ANON_KEY, USER_TOKEN })) {
   if (!v) throw new Error(`set ${k}`);
 }
@@ -63,8 +64,9 @@ class MemoryProvider {
 
 const provider = new MemoryProvider();
 let client = new Client({ name: "hub-e2e", version: "1.0.0" });
+const first = new StreamableHTTPClientTransport(new URL(HUB_URL), { authProvider: provider });
 try {
-  await client.connect(new StreamableHTTPClientTransport(new URL(HUB_URL), { authProvider: provider }));
+  await client.connect(first);
   check("unauthenticated connect is refused", false, "connected without a token");
 } catch (e) {
   check("discovery: 401 → protected-resource metadata → identity project", e instanceof UnauthorizedError);
@@ -95,8 +97,7 @@ const decision = await (await fetch(`${IDENTITY_URL}/auth/v1/oauth/authorization
 })).json();
 const cb = new URL(decision.redirect_url);
 check("one consent approves", cb.searchParams.get("state") === authUrl.searchParams.get("state"));
-const transport = new StreamableHTTPClientTransport(new URL(HUB_URL), { authProvider: provider });
-await transport.finishAuth(cb.searchParams);
+await first.finishAuth(cb.searchParams);
 const claims = JSON.parse(Buffer.from(provider.store.tokens.access_token.split(".")[1], "base64url"));
 check(
   "token exchanged, from the identity issuer, for an OAuth client",
@@ -162,6 +163,25 @@ if (CAPS) {
     "tempo (60/h)",
     70,
     (i) => call("tempo_log_body_measurement", { weight_kg: 70 + i / 10, idempotency_key: `hub-e2e-cap-${i}-${stamp}` }),
+  );
+}
+
+for (const url of (DIRECT_URLS ?? "").split(",").filter(Boolean)) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${provider.store.tokens.access_token}`,
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      "MCP-Protocol-Version": "2025-11-25",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  });
+  const body = await res.text();
+  check(
+    `the app's own endpoint takes the hub's token: ${new URL(url).pathname}`,
+    res.status === 200 && body.includes('"tools"'),
+    `status ${res.status}`,
   );
 }
 

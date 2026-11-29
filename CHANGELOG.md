@@ -1,0 +1,15 @@
+# Changelog
+
+One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
+MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
+
+## Unreleased
+
+### Added
+- `RakAuth`: `AuthClient` (emailed code and PKCE link, Sign in with Apple, password for test
+  accounts behind `@_spi(Testing)`, single-flight refresh, sign-out that a late refresh can't
+  undo, never creates accounts), `AuthConfig` (identity project separate from data project),
+  `DataClient` (PostgREST RPC on a data project with the identity token), `AuthError` kinds,
+  session stores (Keychain, file, App Group file, in-memory), `AuthLogger`, `AppleSignInNonce`.
+- `RakAuthTesting`: `ScriptedTransport` (in-memory Supabase Auth with closed sign-up),
+  `FakeAuth`, `TestInbox` (file and AgentMail).

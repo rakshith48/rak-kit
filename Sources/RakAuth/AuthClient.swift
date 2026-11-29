@@ -22,7 +22,7 @@ public actor AuthClient {
   private let store: any SessionStore
   private let now: @Sendable () -> Date
   private var cached: AuthSession??
-  private var refreshing: Task<AuthSession, any Error>?
+  private var refreshing: (id: UUID, task: Task<AuthSession, any Error>)?
   /// Bumped by every sign-in and sign-out, so a refresh that finishes afterwards can't
   /// overwrite the newer state.
   private var generation = 0
@@ -82,22 +82,29 @@ public actor AuthClient {
 
   private func removeWatcher(_ id: UUID) { watchers[id] = nil }
 
-  /// Keeps the session in memory first, so a rotated refresh token survives a failing store
-  /// write for the life of the process.
-  private func keep(_ session: AuthSession?) throws {
+  /// Sets the session in memory and tells every watcher.
+  private func publish(_ session: AuthSession?) {
     cached = .some(session)
     for continuation in watchers.values { continuation.yield(session) }
-    try store.save(session)
+  }
+
+  /// Keeps the session in memory first, so a rotated refresh token survives a failing store
+  /// write for the life of the process. A failed write is logged, not thrown: the person is
+  /// signed in now and would only be asked again after a relaunch.
+  private func keep(_ session: AuthSession?) {
+    publish(session)
+    do { try store.save(session) } catch { logger.error("session couldn't be saved", error) }
   }
 
   /// A session with a live access token, refreshed when it's about to expire. Nil when signed
-  /// out. Throws `.signedOut` when the refresh token was revoked.
+  /// out. Throws `.signedOut` when the identity project refused the refresh token; any other
+  /// failure leaves the session in place for a later try.
   public func validSession(forceRefresh: Bool = false) async throws -> AuthSession? {
     guard var session = currentSession() else { return nil }
     guard forceRefresh || session.needsRefresh(at: now()) else { return session }
     // another process (an extension, a background refresh) may have rotated the token already
     if let stored = try? store.load(), stored.refreshToken != session.refreshToken {
-      cached = .some(stored)
+      publish(stored)
       session = stored
       if !forceRefresh, !stored.needsRefresh(at: now()) { return stored }
     }
@@ -110,28 +117,40 @@ public actor AuthClient {
     try await validSession(forceRefresh: forceRefresh)?.accessToken
   }
 
+  /// A session to retry with after a data project rejected `rejected`: the current one when it
+  /// has already moved on (another caller refreshed), else a forced refresh. Many callers
+  /// rejected at once share one refresh.
+  public func session(replacing rejected: String) async throws -> AuthSession? {
+    guard let session = currentSession() else { return nil }
+    if session.accessToken != rejected { return session }
+    return try await validSession(forceRefresh: true)
+  }
+
   private func refresh(_ session: AuthSession) async throws -> AuthSession {
-    if let refreshing { return try await refreshing.value }
+    if let refreshing { return try await refreshing.task.value }
     let started = generation
     let task = Task { () throws -> AuthSession in
       do {
         return try await signIn(
           "token", grant: "refresh_token", body: ["refresh_token": session.refreshToken], generation: started)
-      } catch let error as AuthError where !error.isRetryable {
+      } catch let error as AuthError where error.kind == .signedOut {
         // the token was used or revoked: adopt one another process stored, else sign out
         if let stored = try? store.load(), stored.refreshToken != session.refreshToken {
-          cached = .some(stored)
+          publish(stored)
           return stored
         }
         if generation == started {
           logger.warning("refresh refused; signing out", error)
-          try? keep(nil)
+          keep(nil)
         }
         throw AuthError(.signedOut)
+      } catch is CancellationError {
+        throw generation == started ? CancellationError() : AuthError(.signedOut)
       }
     }
-    refreshing = task
-    defer { refreshing = nil }
+    let id = UUID()
+    refreshing = (id, task)
+    defer { if refreshing?.id == id { refreshing = nil } }
     return try await task.value
   }
 
@@ -144,19 +163,23 @@ public actor AuthClient {
   public func sendCode(to email: String) async throws {
     let address = try Self.validated(email)
     var body: [String: any Sendable] = ["email": address, "create_user": false]
-    if let challenge = Self.challenge(for: try newVerifier()) {
+    let verifier = Self.newVerifier()
+    let challenge = Self.challenge(for: verifier)
+    if let challenge {
       body["code_challenge"] = challenge
       body["code_challenge_method"] = "s256"
     }
     _ = try await post(
       "otp", query: [URLQueryItem(name: "redirect_to", value: config.callback.absoluteString)], body: body)
+    // only now: a refused request must not spoil the link of an earlier, still valid email
+    if challenge != nil { try store.saveVerifier(verifier) }
   }
 
-  /// Signs in with the emailed code. Digits are kept and everything else (spaces, dashes)
-  /// dropped; the count must be in `config.otpDigits`.
+  /// Signs in with the emailed code. ASCII digits are kept and everything else (spaces,
+  /// dashes) dropped; the count must be in `config.otpDigits`.
   @discardableResult
   public func verify(code: String, email: String) async throws -> AuthSession {
-    let digits = code.filter(\.isWholeNumber)
+    let digits = code.filter { $0.isASCII && $0.isNumber }
     guard config.otpDigits.contains(digits.count) else {
       throw AuthError(.invalidCode, message: "Enter the code from the email.")
     }
@@ -188,7 +211,8 @@ public actor AuthClient {
   }
 
   /// Sign in with Apple's identity token. `nonce` is the raw nonce whose SHA-256 went to Apple
-  /// (see `AppleSignInNonce`). Throws `.notInvited` when the Apple ID has no account.
+  /// (see `AppleSignInNonce`). Throws `.notInvited` when the Apple ID has no account; a
+  /// private-relay address only matches an account that was added with that relay address.
   @discardableResult
   public func signInWithApple(idToken: String, nonce: String) async throws -> AuthSession {
     try await signIn("token", grant: "id_token", body: ["provider": "apple", "id_token": idToken, "nonce": nonce])
@@ -201,18 +225,20 @@ public actor AuthClient {
     try await signIn("token", grant: "password", body: ["email": email, "password": password])
   }
 
-  /// Forgets the session on this device and revokes its refresh token when online
-  /// (`scope=local`: other devices stay signed in).
-  public func signOut() async throws {
-    refreshing?.cancel()
+  /// Forgets the session on this device at once, then revokes it on the server when online
+  /// (`scope=local`: other devices stay signed in). If the access token had already expired the
+  /// revoke is refused, and the refresh token lapses on the server's own schedule.
+  public func signOut() async {
+    refreshing?.task.cancel()
     refreshing = nil
     generation += 1
-    if let session = currentSession() {
-      _ = try? await post(
-        "logout", query: [URLQueryItem(name: "scope", value: "local")], body: [:], bearer: session.accessToken)
-    }
-    try keep(nil)
+    let token = currentSession()?.accessToken
+    keep(nil)
+    try? store.saveVerifier(nil)
     logger.info("signed out")
+    if let token {
+      _ = try? await post("logout", query: [URLQueryItem(name: "scope", value: "local")], body: [:], bearer: token)
+    }
   }
 
   // MARK: Plumbing
@@ -239,7 +265,7 @@ public actor AuthClient {
       // a new sign-in outranks any refresh still in flight
       generation += 1
     }
-    try keep(session)
+    keep(session)
     logger.info(started == nil ? "signed in" : "refreshed")
     return session
   }
@@ -261,10 +287,13 @@ public actor AuthClient {
   ) async throws -> Data {
     var request = URLRequest(url: config.identityURL.endpoint("auth/v1/" + path, query: query))
     request.httpMethod = "POST"
-    request.timeoutInterval = 30
+    request.timeoutInterval = path == "logout" ? 10 : 30
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue(config.publishableKey, forHTTPHeaderField: "apikey")
-    request.setValue("Bearer \(bearer ?? config.publishableKey)", forHTTPHeaderField: "Authorization")
+    // a legacy anon key is a JWT and may ride as the bearer; a new sb_publishable_ key must not
+    if let bearer = bearer ?? (config.publishableKey.hasPrefix("eyJ") ? config.publishableKey : nil) {
+      request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+    }
     request.httpBody = try JSONSerialization.data(withJSONObject: body)
     let data: Data
     let response: HTTPURLResponse
@@ -281,12 +310,10 @@ public actor AuthClient {
     return data
   }
 
-  private func newVerifier() throws -> String {
+  static func newVerifier() -> String {
     let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
     var generator = SystemRandomNumberGenerator()
-    let verifier = String((0..<64).map { _ in alphabet[Int.random(in: 0..<alphabet.count, using: &generator)] })
-    try store.saveVerifier(verifier)
-    return verifier
+    return String((0..<64).map { _ in alphabet[Int.random(in: 0..<alphabet.count, using: &generator)] })
   }
 
   /// The S256 challenge, base64url without padding; nil where CryptoKit is missing (Linux CI),

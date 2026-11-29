@@ -18,6 +18,12 @@ import Testing
     let reopened = FileSessionStore(directory: directory)
     #expect(try reopened.load() == session)
     #expect(try reopened.loadVerifier() == "verifier")
+    #if !os(iOS) && !os(watchOS)
+      let mode =
+        try FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent("session.json").path)[
+          .posixPermissions] as? Int
+      #expect(mode == 0o600)
+    #endif
     try reopened.save(nil)
     try reopened.saveVerifier(nil)
     #expect(try store.load() == nil)

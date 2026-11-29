@@ -18,7 +18,7 @@
         case .signedIn(_, let email):
           Text(email ?? "Signed in").accessibilityIdentifier("sample.email")
           Button("Sign out", role: .destructive) {
-            Task { try? await backend.auth.signOut() }
+            Task { await backend.auth.signOut() }
           }
           .buttonStyle(.glass)
           .accessibilityIdentifier("sample.signOut")

@@ -29,16 +29,13 @@ public struct TestInboxTimeout: Error, CustomStringConvertible {
   public var description: String { "no sign-in code arrived in time" }
 }
 
-/// The first run of 6 to 10 digits in an email's text: the one-time code.
+/// The first word of the email that is only 6 to 10 digits (punctuation around it aside): the
+/// one-time code. Digits inside links and tokens don't count.
 public func signInCode(in text: String, digits: ClosedRange<Int> = 6...10) -> String? {
-  var run = ""
-  for character in text + " " {
-    if character.isASCII, character.isWholeNumber {
-      run.append(character)
-    } else {
-      if digits.contains(run.count) { return run }
-      run = ""
-    }
+  let punctuation = CharacterSet(charactersIn: ".,:;!?()[]{}<>\"'*")
+  for word in text.split(whereSeparator: { $0.isWhitespace }) {
+    let core = word.trimmingCharacters(in: punctuation)
+    if digits.contains(core.count), core.allSatisfy({ $0.isASCII && $0.isNumber }) { return core }
   }
   return nil
 }

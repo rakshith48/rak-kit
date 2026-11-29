@@ -63,11 +63,13 @@ public struct AuthError: Error, Hashable, Sendable {
     }
   }
 
-  /// A transport failure: offline for the no-network codes, unreachable otherwise.
-  static func transport(_ error: any Error) -> AuthError {
-    if let auth = error as? AuthError { return auth }
+  /// A transport failure: offline for the no-network codes, unreachable otherwise, and a
+  /// cancelled request stays a `CancellationError`.
+  static func transport(_ error: any Error) -> any Error {
+    if error is AuthError || error is CancellationError { return error }
     if let url = error as? URLError {
       switch url.code {
+      case .cancelled: return CancellationError()
       case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff:
         return AuthError(.offline)
       default: return AuthError(.unreachable)
@@ -95,7 +97,7 @@ public struct AuthError: Error, Hashable, Sendable {
       kind = .invalidCode
     case "over_email_send_rate_limit", "over_request_rate_limit", "over_sms_send_rate_limit":
       kind = .rateLimited
-    case "signup_disabled", "otp_disabled", "user_not_found", "email_not_allowed", "user_banned":
+    case "signup_disabled", "otp_disabled", "user_not_found", "email_not_allowed":
       kind = .notInvited
     case "email_address_invalid":
       kind = .invalidEmail

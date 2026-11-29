@@ -2,6 +2,10 @@ import Foundation
 import RakAuth
 import Synchronization
 
+#if canImport(CryptoKit)
+  import CryptoKit
+#endif
+
 #if canImport(FoundationNetworking)
   import FoundationNetworking
 #endif
@@ -198,6 +202,12 @@ public final class ScriptedTransport: HTTPTransport {
             404,
             #"{"code":404,"error_code":"flow_state_not_found","msg":"invalid flow state, no valid flow state found"}"#)
         }
+        if let challenge = link.challenge, challenge != Self.s256(body["code_verifier"] ?? "") {
+          return Reply(
+            400,
+            #"{"code":400,"error_code":"bad_code_verifier","msg":"code challenge does not match previously saved code verifier"}"#
+          )
+        }
         return sessionReply(for: who, in: &s)
       case "password":
         guard let who = person(body["email"]), who.password != nil, who.password == body["password"] else {
@@ -217,6 +227,17 @@ public final class ScriptedTransport: HTTPTransport {
     default:
       return Reply(404, #"{"message":"no route \#(request.path)"}"#)
     }
+  }
+
+  /// The PKCE S256 challenge of `verifier` (RFC 7636), nil without CryptoKit.
+  public static func s256(_ verifier: String) -> String? {
+    #if canImport(CryptoKit)
+      return Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
+    #else
+      return nil
+    #endif
   }
 
   static func session(for person: Person, in s: inout State) -> AuthSession {

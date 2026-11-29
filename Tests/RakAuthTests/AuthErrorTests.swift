@@ -37,9 +37,11 @@ import Testing
   }
 
   @Test func noNetworkIsOfflineAndOtherFailuresAreUnreachable() {
-    #expect(AuthError.transport(URLError(.notConnectedToInternet)).kind == .offline)
-    #expect(AuthError.transport(URLError(.timedOut)).kind == .unreachable)
-    #expect(AuthError.transport(CocoaishError()).kind == .unreachable)
+    #expect((AuthError.transport(URLError(.notConnectedToInternet)) as? AuthError)?.kind == .offline)
+    #expect((AuthError.transport(URLError(.timedOut)) as? AuthError)?.kind == .unreachable)
+    #expect((AuthError.transport(CocoaishError()) as? AuthError)?.kind == .unreachable)
+    #expect(AuthError.transport(URLError(.cancelled)) is CancellationError)
+    #expect(AuthError.transport(CancellationError()) is CancellationError)
   }
 
   struct CocoaishError: Error {}

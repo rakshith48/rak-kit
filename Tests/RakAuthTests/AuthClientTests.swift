@@ -1,6 +1,7 @@
 import Foundation
 @_spi(Testing) import RakAuth
 import RakAuthTesting
+import Synchronization
 import Testing
 
 #if canImport(FoundationNetworking)
@@ -180,7 +181,7 @@ import Testing
     let auth = AuthClient(config: FakeAuth.config(), store: store, transport: gate)
     let refresh = Task { try await auth.validSession() }
     await gate.waitUntilHeld()
-    try await auth.signOut()
+    await auth.signOut()
     await gate.release()
     _ = await refresh.result
     #expect(await auth.currentSession() == nil)
@@ -190,15 +191,103 @@ import Testing
   @Test func signingOutRevokesAndForgetsEvenOffline() async throws {
     let store = InMemorySessionStore()
     let auth = try FakeAuth.client(server: server, signedInAs: "person@example.test", store: store)
-    try await auth.signOut()
+    await auth.signOut()
     #expect(server.requests.last?.path == "/auth/v1/logout")
     #expect(server.requests.last?.query["scope"] == "local")
     #expect(try store.load() == nil)
 
     let offline = try FakeAuth.client(server: server, signedInAs: "person@example.test", store: store)
     server.online = false
-    try await offline.signOut()
+    await offline.signOut()
     #expect(await offline.currentSession() == nil)
+  }
+
+  @Test func aRotationAnotherProcessMadeIsUsedWithoutRefreshingAgain() async throws {
+    server.expiresIn = 30
+    let store = InMemorySessionStore()
+    let app = try FakeAuth.client(server: server, signedInAs: "person@example.test", store: store)
+    _ = await app.currentSession()
+    server.expiresIn = 3_600
+    let rotated = try #require(try await client(store).validSession())
+    let session = try #require(try await app.validSession())
+    #expect(session.refreshToken == rotated.refreshToken)
+    #expect(server.requests.filter { $0.query["grant_type"] == "refresh_token" }.count == 1)
+  }
+
+  @Test func aSignInDuringARefreshWins() async throws {
+    server.expiresIn = 30
+    let gate = GatedTransport(server, holding: "/auth/v1/token")
+    let store = InMemorySessionStore()
+    try store.save(server.issueSession(for: "person@example.test"))
+    let auth = AuthClient(config: FakeAuth.config(), store: store, transport: gate)
+    let refresh = Task { try await auth.validSession() }
+    await gate.waitUntilHeld()
+    try await auth.sendCode(to: "person@example.test")
+    let signedIn = try await auth.verify(
+      code: server.lastCode(for: "person@example.test")!, email: "person@example.test")
+    await gate.release()
+    let refreshed = try await refresh.value
+    #expect(refreshed?.refreshToken == signedIn.refreshToken, "the late refresh adopted the newer sign-in")
+    #expect(await auth.currentSession()?.refreshToken == signedIn.refreshToken)
+  }
+
+  @Test func aFailingStoreStillSignsInForThisLaunch() async throws {
+    let auth = AuthClient(config: FakeAuth.config(), store: FailingStore(), transport: server)
+    try await auth.sendCode(to: "person@example.test")
+    let session = try await auth.verify(
+      code: server.lastCode(for: "person@example.test")!, email: "person@example.test")
+    #expect(await auth.currentSession() == session)
+  }
+
+  @Test func aRefreshAnsweredBySomethingElseKeepsTheSession() async throws {
+    server.expiresIn = 30
+    let auth = try FakeAuth.client(server: server, signedInAs: "person@example.test")
+    server.script("/auth/v1/token", .init(404, "<html>captive portal</html>"))
+    let error = await #expect(throws: AuthError.self) { try await auth.validSession() }
+    #expect(error?.kind == .server(404))
+    #expect(await auth.currentSession() != nil)
+  }
+
+  @Test func aRefusedCodeRequestKeepsTheEarlierLinkWorking() async throws {
+    let store = InMemorySessionStore()
+    let auth = try client(store)
+    try await auth.sendCode(to: "person@example.test")
+    let link = try #require(server.lastLink(for: "person@example.test", callback: FakeAuth.callback))
+    server.script("/auth/v1/otp", .init(429, #"{"error_code":"over_email_send_rate_limit","msg":"rate limit"}"#))
+    await #expect(throws: AuthError.self) { try await auth.sendCode(to: "person@example.test") }
+    #expect(try await auth.handle(callback: link))
+  }
+
+  #if canImport(CryptoKit)
+    @Test func aLinkOpenedWithAnotherVerifierIsRefused() async throws {
+      let store = InMemorySessionStore()
+      let auth = try client(store)
+      try await auth.sendCode(to: "person@example.test")
+      let link = try #require(server.lastLink(for: "person@example.test", callback: FakeAuth.callback))
+      try store.saveVerifier("not-the-verifier")
+      let error = await #expect(throws: AuthError.self) { try await auth.handle(callback: link) }
+      #expect(error?.kind == .invalidCode)
+    }
+  #endif
+
+  @Test func onlyALegacyJWTKeyRidesAsTheBearer() async throws {
+    for (key, bearer) in [("sb_publishable_short", nil), ("eyJlegacy", "Bearer eyJlegacy")] {
+      let config = AuthConfig(identityURL: FakeAuth.identityURL, publishableKey: key, callback: FakeAuth.callback)
+      try await AuthClient(config: config, store: InMemorySessionStore(), transport: server)
+        .sendCode(to: "person@example.test")
+      #expect(server.requests.last?.headers["authorization"] == bearer, "\(key)")
+      #expect(server.requests.last?.headers["apikey"] == key)
+    }
+  }
+
+  @Test func aRejectedTokenIsReplacedOnceForEveryone() async throws {
+    let auth = try FakeAuth.client(server: server, signedInAs: "person@example.test")
+    let rejected = try #require(await auth.currentSession()?.accessToken)
+    let first = try #require(try await auth.session(replacing: rejected))
+    let second = try #require(try await auth.session(replacing: rejected))
+    #expect(first.accessToken != rejected)
+    #expect(second == first)
+    #expect(server.requests.filter { $0.query["grant_type"] == "refresh_token" }.count == 1)
   }
 
   @Test func noNetworkIsOffline() async throws {
@@ -215,6 +304,15 @@ import Testing
     let error = await #expect(throws: AuthError.self) { try await client().sendCode(to: "person@example.test") }
     #expect(error?.kind == .rateLimited)
   }
+}
+
+/// Loads nothing and refuses every session write, like a locked Keychain.
+final class FailingStore: SessionStore {
+  let verifier = Mutex<String?>(nil)
+  func load() throws -> AuthSession? { nil }
+  func save(_ session: AuthSession?) throws { throw AuthError(.storage) }
+  func loadVerifier() throws -> String? { verifier.withLock { $0 } }
+  func saveVerifier(_ verifier: String?) throws { self.verifier.withLock { $0 = verifier } }
 }
 
 /// Holds requests to one path until released, to interleave a sign-out with a refresh.

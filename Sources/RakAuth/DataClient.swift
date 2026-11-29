@@ -30,7 +30,7 @@ public struct DataClient: Sendable {
     decoder: JSONDecoder = JSONDecoder()
   ) async throws -> Result {
     let payload = try encoder.encode(body)
-    let data = try await send("rest/v1/rpc/\(function)", payload, retried: false)
+    let data = try await send("rest/v1/rpc/\(function)", payload, rejected: nil)
     do {
       return try decoder.decode(Result.self, from: data)
     } catch {
@@ -39,8 +39,15 @@ public struct DataClient: Sendable {
     }
   }
 
-  private func send(_ path: String, _ payload: Data, retried: Bool) async throws -> Data {
-    guard let session = try await auth.validSession(forceRefresh: retried) else { throw AuthError(.signedOut) }
+  /// `rejected`: the access token a first try was refused with.
+  private func send(_ path: String, _ payload: Data, rejected: String?) async throws -> Data {
+    let current: AuthSession?
+    if let rejected {
+      current = try await auth.session(replacing: rejected)
+    } else {
+      current = try await auth.validSession()
+    }
+    guard let session = current else { throw AuthError(.signedOut) }
     var request = URLRequest(url: dataURL.endpoint(path))
     request.httpMethod = "POST"
     request.timeoutInterval = 30
@@ -58,7 +65,7 @@ public struct DataClient: Sendable {
     guard (200..<300).contains(response.statusCode) else {
       auth.logger.warning("\(path) failed with \(response.statusCode)")
       if response.statusCode == 401 {
-        if !retried { return try await send(path, payload, retried: true) }
+        if rejected == nil { return try await send(path, payload, rejected: session.accessToken) }
         throw AuthError(.signedOut)
       }
       let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]

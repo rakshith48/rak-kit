@@ -10,7 +10,9 @@
     public let service: String
     public let accessGroup: String?
 
-    /// `accessGroup` shares the items with an extension in the same Keychain access group.
+    /// `accessGroup` shares the items with an extension in the same Keychain access group
+    /// (iPhone and Watch; on the Mac it needs the data-protection keychain, which this store
+    /// doesn't opt into).
     public init(service: String, accessGroup: String? = nil) {
       self.service = service
       self.accessGroup = accessGroup
@@ -52,13 +54,21 @@
       return data
     }
 
+    /// Updates in place, so a failed write leaves the previous item rather than none.
     private func write(_ account: String, _ data: Data?) throws {
-      SecItemDelete(query(account) as CFDictionary)
-      guard let data else { return }
-      var item = query(account)
-      item[kSecValueData as String] = data
-      item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-      let status = SecItemAdd(item as CFDictionary, nil)
+      guard let data else {
+        let status = SecItemDelete(query(account) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw Self.failure(status) }
+        return
+      }
+      let attributes: [String: Any] = [
+        kSecValueData as String: data,
+        kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+      ]
+      var status = SecItemUpdate(query(account) as CFDictionary, attributes as CFDictionary)
+      if status == errSecItemNotFound {
+        status = SecItemAdd(query(account).merging(attributes) { $1 } as CFDictionary, nil)
+      }
       guard status == errSecSuccess else { throw Self.failure(status) }
     }
 

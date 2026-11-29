@@ -11,6 +11,7 @@ import Testing
     #expect(signInCode(in: "Your code is 12345678. It expires in 1 hour.") == "12345678")
     #expect(signInCode(in: "© 2026 · code 654321") == "654321")
     #expect(signInCode(in: "Nothing here 12345 or 12345678901") == nil)
+    #expect(signInCode(in: "Open https://x.test/verify?token=12345678&type=email or enter (87654321).") == "87654321")
   }
 
   @Test func aFileInboxIgnoresCodesFromBefore() async throws {

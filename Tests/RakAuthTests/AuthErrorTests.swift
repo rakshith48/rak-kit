@@ -3,6 +3,10 @@ import Testing
 
 @testable import RakAuth
 
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
 @Suite struct AuthErrorTests {
   @Test(arguments: [
     (

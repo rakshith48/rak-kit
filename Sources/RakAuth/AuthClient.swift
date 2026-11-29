@@ -1,9 +1,5 @@
 import Foundation
 
-#if canImport(CryptoKit)
-  import CryptoKit
-#endif
-
 #if canImport(FoundationNetworking)
   import FoundationNetworking
 #endif
@@ -163,16 +159,13 @@ public actor AuthClient {
   public func sendCode(to email: String) async throws {
     let address = try Self.validated(email)
     var body: [String: any Sendable] = ["email": address, "create_user": false]
-    let verifier = Self.newVerifier()
-    let challenge = Self.challenge(for: verifier)
-    if let challenge {
-      body["code_challenge"] = challenge
-      body["code_challenge_method"] = "s256"
-    }
+    let verifier = PKCE.verifier()
+    body["code_challenge"] = PKCE.challenge(for: verifier)
+    body["code_challenge_method"] = "s256"
     _ = try await post(
       "otp", query: [URLQueryItem(name: "redirect_to", value: config.callback.absoluteString)], body: body)
     // only now: a refused request must not spoil the link of an earlier, still valid email
-    if challenge != nil { try store.saveVerifier(verifier) }
+    try store.saveVerifier(verifier)
   }
 
   /// Signs in with the emailed code. ASCII digits are kept and everything else (spaces,
@@ -308,22 +301,6 @@ public actor AuthClient {
       throw error
     }
     return data
-  }
-
-  static func newVerifier() -> String {
-    let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-    var generator = SystemRandomNumberGenerator()
-    return String((0..<64).map { _ in alphabet[Int.random(in: 0..<alphabet.count, using: &generator)] })
-  }
-
-  /// The S256 challenge, base64url without padding; nil where CryptoKit is missing (Linux CI),
-  /// which leaves the email's code working and its link unusable.
-  static func challenge(for verifier: String) -> String? {
-    #if canImport(CryptoKit)
-      return Data(SHA256.hash(data: Data(verifier.utf8))).base64URL
-    #else
-      return nil
-    #endif
   }
 
   static func validated(_ email: String) throws -> String {

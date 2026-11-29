@@ -23,10 +23,8 @@ import Testing
     #expect(request.body["email"] == "person@example.test")
     #expect(request.query["redirect_to"] == FakeAuth.callback.absoluteString)
     #expect(request.headers["apikey"] == "publishable-test-key")
-    #if canImport(CryptoKit)
-      #expect(request.body["code_challenge_method"] == "s256")
-      #expect(request.body["code_challenge"]?.count == 43)
-    #endif
+    #expect(request.body["code_challenge_method"] == "s256")
+    #expect(request.body["code_challenge"]?.count == 43)
   }
 
   @Test func anAddressTheProjectDoesntKnowIsNotInvited() async throws {
@@ -258,17 +256,15 @@ import Testing
     #expect(try await auth.handle(callback: link))
   }
 
-  #if canImport(CryptoKit)
-    @Test func aLinkOpenedWithAnotherVerifierIsRefused() async throws {
-      let store = InMemorySessionStore()
-      let auth = try client(store)
-      try await auth.sendCode(to: "person@example.test")
-      let link = try #require(server.lastLink(for: "person@example.test", callback: FakeAuth.callback))
-      try store.saveVerifier("not-the-verifier")
-      let error = await #expect(throws: AuthError.self) { try await auth.handle(callback: link) }
-      #expect(error?.kind == .invalidCode)
-    }
-  #endif
+  @Test func aLinkOpenedWithAnotherVerifierIsRefused() async throws {
+    let store = InMemorySessionStore()
+    let auth = try client(store)
+    try await auth.sendCode(to: "person@example.test")
+    let link = try #require(server.lastLink(for: "person@example.test", callback: FakeAuth.callback))
+    try store.saveVerifier("not-the-verifier")
+    let error = await #expect(throws: AuthError.self) { try await auth.handle(callback: link) }
+    #expect(error?.kind == .invalidCode)
+  }
 
   @Test func onlyALegacyJWTKeyRidesAsTheBearer() async throws {
     for (key, bearer) in [("sb_publishable_short", nil), ("eyJlegacy", "Bearer eyJlegacy")] {

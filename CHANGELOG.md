@@ -10,6 +10,7 @@ MINOR may: every breaking MINOR has a **Breaking** entry with the exact migratio
   accounts behind `@_spi(Testing)`, single-flight refresh, sign-out that a late refresh can't
   undo, never creates accounts), `AuthConfig` (identity project separate from data project),
   `DataClient` (PostgREST RPC on a data project with the identity token), `AuthError` kinds,
-  session stores (Keychain, file, App Group file, in-memory), `AuthLogger`, `AppleSignInNonce`.
+  session stores (Keychain, file, App Group file, in-memory), `AuthLogger`, `AppleSignInNonce`,
+  `PKCE` (S256, with a plain-Swift SHA-256 where CryptoKit is missing, so links work on Linux too).
 - `RakAuthTesting`: `ScriptedTransport` (in-memory Supabase Auth with closed sign-up),
   `FakeAuth`, `TestInbox` (file and AgentMail).

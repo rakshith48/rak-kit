@@ -28,8 +28,8 @@ Deno.test("a profile becomes the auth keys it manages, with the sender domain as
   assertEquals(config.smtp_port, "587");
   assertEquals(config.disable_signup, true);
   assertEquals(config.uri_allow_list, "demo://auth-callback,https://demo.example.test/**");
-  assertEquals(config.external_apple_client_id, "com.example.demo");
-  assertEquals(config.external_apple_additional_client_ids, "com.example.other");
+  assertEquals(config.external_apple_client_id, "com.example.demo,com.example.other");
+  assertEquals(config.external_apple_additional_client_ids, null);
   assertEquals(config.mailer_subjects_magic_link, "Your Demo sign-in code");
   assertEquals(config.mailer_templates_magic_link_content, html);
   assertEquals("smtp_pass" in config, false);
@@ -46,7 +46,7 @@ Deno.test("the diff ignores secrets, trailing whitespace and empty-versus-missin
     ...desired,
     smtp_pass: "a hash the API returns",
     mailer_templates_magic_link_content: html + "\n\n",
-    external_apple_additional_client_ids: "com.example.other",
+    external_apple_additional_client_ids: null,
   };
   assertEquals(diff(current, { ...desired, smtp_pass: "secret" }), []);
   assertEquals(
@@ -135,16 +135,31 @@ Deno.test("Apple off with no client IDs sets only the switch; Apple on needs one
 
 Deno.test("a new Apple bundle ID is sent together with the primary client ID", () => {
   const desired = desiredConfig(profile, { senderDomain: "mail.example.test" }, read);
-  const changes = diff({ ...desired, external_apple_additional_client_ids: null }, desired);
-  assertEquals(patchBody(desired, changes), {
+  const added = diff({ ...desired, external_apple_client_id: "com.example.demo" }, desired);
+  assertEquals(patchBody(desired, added), {
+    external_apple_client_id: "com.example.demo,com.example.other",
+    external_apple_additional_client_ids: null,
+  });
+  // the shape 0.6.3 wrote: the list split over both fields
+  const split = diff({
+    ...desired,
     external_apple_client_id: "com.example.demo",
     external_apple_additional_client_ids: "com.example.other",
+  }, desired);
+  assertEquals(patchBody(desired, split), {
+    external_apple_client_id: "com.example.demo,com.example.other",
+    external_apple_additional_client_ids: null,
   });
-  const moved = diff({ ...desired, external_apple_client_id: "com.example.old" }, desired);
-  assertEquals(patchBody(desired, moved), {
-    external_apple_client_id: "com.example.demo",
-    external_apple_additional_client_ids: "com.example.other",
-  });
+});
+
+Deno.test("a project that keeps Apple's list in the client ID captures to an empty diff", () => {
+  const desired = desiredConfig(profile, { senderDomain: "mail.example.test" }, read);
+  const live: Config = { ...desired, external_apple_client_id: "com.example.demo,com.example.other" };
+  assertEquals(profileFrom("demo", live, "mail.example.test").profile.apple?.clientIds, [
+    "com.example.demo",
+    "com.example.other",
+  ]);
+  assertEquals(diff(live, desired), []);
 });
 
 Deno.test("capturing two Apple client IDs keeps them in order", () => {

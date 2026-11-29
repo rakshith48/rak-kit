@@ -60,12 +60,14 @@ export function desiredConfig(profile: Profile, options: Options, readTemplate: 
     config.oauth_server_allow_dynamic_registration = profile.oauthServer.dynamicRegistration;
   }
   if (profile.apple) {
-    const [primary, ...more] = profile.apple.clientIds;
-    if (profile.apple.enabled && !primary) throw new Error("Apple sign-in needs at least one client ID");
+    const ids = profile.apple.clientIds;
+    if (profile.apple.enabled && !ids.length) throw new Error("Apple sign-in needs at least one client ID");
     config.external_apple_enabled = profile.apple.enabled;
-    if (primary) {
-      config.external_apple_client_id = primary;
-      config.external_apple_additional_client_ids = more.length ? more.join(",") : null;
+    if (ids.length) {
+      // The Management API keeps the whole list in the client ID, comma-separated (an apply
+      // that sent additional IDs read back that way), and the additional field empty.
+      config.external_apple_client_id = ids.join(",");
+      config.external_apple_additional_client_ids = null;
     }
   }
   for (const [name, template] of Object.entries(profile.templates)) {
@@ -157,7 +159,7 @@ export function profileFrom(
     profileTemplates[template] = { subject: String(current[`mailer_subjects_${template}`] ?? ""), file };
   }
   const clientIds = [
-    current.external_apple_client_id,
+    ...String(current.external_apple_client_id ?? "").split(","),
     ...String(current.external_apple_additional_client_ids ?? "").split(","),
   ]
     .map((id) => String(id ?? "").trim()).filter(Boolean);

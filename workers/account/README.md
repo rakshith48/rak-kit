@@ -15,7 +15,9 @@ apps; the Worker's own workers.dev URL serves the same pages.
   only the realm's Supabase, `frame-ancestors 'none'` and `form-action 'none'`. The script talks only to Supabase Auth's
   REST API with the public anon key and keeps the access token in `sessionStorage` under `account.session.<realm>`. A
   decision's redirect is refused if it uses a browser-internal scheme (`javascript:`, `data:`, …).
-- **Who can sign in.** The code request sends `create_user: false`, so only people the project already has get a code.
+- **Who can sign in.** The code request sends `create_user: false`, so only people the project already has get a code. A
+  session arriving in the URL fragment (the email's link) is adopted only by a browser that asked for a code on this
+  origin within the hour (a `localStorage` marker), so a link someone else sends you can't sign you in as them.
 - **Copy names no app**: names come from `BRAND` and `APPS`.
 
 ## Configuration

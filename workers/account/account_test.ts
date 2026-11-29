@@ -30,7 +30,7 @@ Deno.test("the home page signs in and lists the identity project's apps under a 
   assertMatch(html, /data-supabase-url="https:\/\/identity\.example\.com"/);
   assertMatch(html, /data-apps="\[\{&quot;prefix&quot;:&quot;reader&quot;/);
   assertMatch(html, /Reader and Gym/);
-  assertMatch(html, /<script src="\/account\/assets\/account\.js" defer><\/script>/);
+  assertMatch(html, /<script src="\/account\/assets\/account\.js\?v=[a-z0-9]+" defer><\/script>/);
   assert(!/<script>/.test(html) && !/<style>/.test(html), "no inline script or style");
   assert(html.includes('data-testid="account.stepHome"') && !html.includes('id="step-consent"'));
   assertEquals(get("/account/").status, 200);
@@ -82,6 +82,7 @@ Deno.test("the page script is valid JavaScript and keeps its backslashes", () =>
   new Function(SCRIPT);
   assert(SCRIPT.includes("/\\s+/g"));
   assert(SCRIPT.includes("create_user: false"), "sign-in never creates people");
+  assert(SCRIPT.includes("if (!linkExpected())"), "a link session is adopted only by the browser that asked for it");
 });
 
 Deno.test("configuration is checked before anything is served", () => {
@@ -99,6 +100,9 @@ Deno.test("configuration is checked before anything is served", () => {
     parseConfig({ ...env, REALMS: JSON.stringify({ assets: { url: OLD, anonKey: key, name: "X" } }) })
   );
   assertThrows(() => parseConfig({ ...env, BRAND: "<x>" }));
+  assertThrows(() =>
+    parseConfig({ ...env, APPS: JSON.stringify([{ prefix: "a", name: "A", home: "//evil.example" }]) })
+  );
   const config = parseConfig({ ...env, BRAND: "", REALMS: undefined });
   assertEquals(config.brand, "Your apps");
   assertEquals(config.realms.size, 0);
@@ -119,6 +123,7 @@ Deno.test("decision URLs, hosts and labels", () => {
   assertEquals(redirectHost("cursor://anysphere.cursor-mcp/oauth"), "cursor://anysphere.cursor-mcp");
   assertEquals(clientLabel("  Claude \n Code "), "Claude Code");
   assertEquals(clientLabel(""), "An unnamed app");
+  assertEquals(clientLabel("Clau\u202Ede\u200B"), "Claude");
   assertEquals(clientLabel("x".repeat(80)).length, 60);
   assertEquals(joinNames(["A"]), "A");
   assertEquals(joinNames(["A", "B", "C"]), "A, B and C");

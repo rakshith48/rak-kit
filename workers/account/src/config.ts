@@ -65,7 +65,7 @@ export function parseApps(raw: string | undefined): App[] {
     if (seen.has(app.prefix)) throw new Error("duplicate app prefix: " + app.prefix);
     seen.add(app.prefix);
     if (typeof app.name !== "string" || !NAME.test(app.name)) throw new Error("bad app name: " + app.prefix);
-    if (app.home !== undefined && !/^(\/[A-Za-z0-9/_-]*|https:\/\/[^\s"<>]+)$/.test(app.home)) {
+    if (app.home !== undefined && !/^(\/(?!\/)[A-Za-z0-9/_-]*|https:\/\/[^\s"<>]+)$/.test(app.home)) {
       throw new Error("app home must be a path or an https URL: " + app.prefix);
     }
     return { prefix: app.prefix, name: app.name, ...(app.home ? { home: app.home } : {}) };

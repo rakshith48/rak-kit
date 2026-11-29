@@ -34,7 +34,7 @@ export function redirectHost(uri: string): string {
 
 /** A client's self-chosen name, trimmed to fit a heading. */
 export function clientLabel(name: unknown): string {
-  const clean = String(name ?? "").replace(/\s+/g, " ").trim();
+  const clean = String(name ?? "").replace(/[\p{Cc}\p{Cf}]/gu, "").replace(/\s+/g, " ").trim();
   if (!clean) return "An unnamed app";
   return clean.length > 60 ? clean.slice(0, 59) + "…" : clean;
 }
@@ -120,6 +120,9 @@ function show(step) {
   const focus = { "step-email": "email", "step-code": "code" }[step];
   if (focus) $(focus).focus();
 }
+function failed() {
+  problem("Something went wrong on this page. Reload it to try again.");
+}
 function problem(text) {
   $("problem-text").textContent = text;
   show("step-problem");
@@ -144,7 +147,7 @@ function hostOf(uri) {
   } catch { return String(uri); }
 }
 function label(name) {
-  const clean = String(name == null ? "" : name).replace(/\s+/g, " ").trim();
+  const clean = String(name == null ? "" : name).replace(/[\p{Cc}\p{Cf}]/gu, "").replace(/\s+/g, " ").trim();
   if (!clean) return "An unnamed app";
   return clean.length > 60 ? clean.slice(0, 59) + "…" : clean;
 }
@@ -186,6 +189,18 @@ function keep(token, expiresAt, email) {
 function forget() {
   sessionStorage.removeItem(KEY);
 }
+// A link signs in only the browser that asked for it: the request leaves a marker (shared across
+// this origin's tabs, because the email's link opens a new one), and a session arriving in the
+// fragment without one is ignored rather than adopted.
+const PENDING = "account.pending." + cfg.realm;
+function expectLink() {
+  localStorage.setItem(PENDING, String(Date.now()));
+}
+function linkExpected() {
+  const at = Number(localStorage.getItem(PENDING));
+  localStorage.removeItem(PENDING);
+  return at > 0 && Date.now() - at < 3600 * 1000;
+}
 
 async function signedIn() {
   return MODE === "consent" ? loadRequest() : loadHome();
@@ -204,6 +219,9 @@ async function loadRequest() {
     }
     return problem("That request wasn't found (" + e.message + "). It may have expired. Start connecting again from the app you were using.");
   }
+  if (!data || typeof data !== "object") {
+    return problem("That request came back empty. Start connecting again from the app you were using.");
+  }
   if (!("authorization_id" in data)) {
     const url = safeUrl(data.redirect_url);
     if (!url) return problem("That app's return address isn't one this page will open.");
@@ -215,6 +233,9 @@ async function loadRequest() {
   $("client-name").textContent = name;
   $("client-name-2").textContent = name;
   $("redirect-host").textContent = hostOf(data.redirect_uri);
+  const scopes = String(data.scope || "").trim();
+  $("scopes").textContent = scopes ? "Scopes it asked for: " + scopes : "";
+  $("scopes").hidden = !scopes;
   $("signed-in-as").textContent = (s.user && s.user.email) || "you";
   document.title = "Connect " + name + " · " + cfg.brand;
   show("step-consent");
@@ -222,12 +243,12 @@ async function loadRequest() {
 
 async function decide(approve) {
   const allow = $("allow"), deny = $("deny");
+  const s = session();
+  if (!s) return show("step-email");
   busy(allow, true, approve ? "Allowing…" : "Allow");
   busy(deny, true, approve ? "Deny" : "Denying…");
   error("consent-error", "");
   try {
-    const s = session();
-    if (!s) return show("step-email");
     const data = await auth("/oauth/authorizations/" + encodeURIComponent(authorizationId) + "/consent", {
       method: "POST",
       token: s.access_token,
@@ -333,6 +354,7 @@ $("email-form").addEventListener("submit", async (event) => {
   busy(button, true, "Sending…");
   try {
     const back = location.origin + location.pathname + location.search;
+    expectLink();
     await auth("/otp?redirect_to=" + encodeURIComponent(back), { method: "POST", body: { email, create_user: false } });
     $("sent-to").textContent = email;
     show("step-code");
@@ -350,18 +372,20 @@ $("code-form").addEventListener("submit", async (event) => {
   const button = $("verify");
   error("code-error", "");
   busy(button, true, "Checking…");
+  let data;
   try {
-    const data = await auth("/verify", {
+    data = await auth("/verify", {
       method: "POST",
       body: { type: "email", email: $("sent-to").textContent, token: $("code").value.trim() },
     });
-    keep(data.access_token, data.expires_at, data.user && data.user.email);
-    await signedIn();
   } catch {
-    error("code-error", "That code didn't work. Check the latest email, or send a new one.");
+    return error("code-error", "That code didn't work. Check the latest email, or send a new one.");
   } finally {
     busy(button, false, "Continue");
   }
+  localStorage.removeItem(PENDING);
+  keep(data.access_token, data.expires_at, data.user && data.user.email);
+  await signedIn().catch(failed);
 });
 
 $("different-email").addEventListener("click", () => show("step-email"));
@@ -381,13 +405,21 @@ if ($("allow")) {
 }
 
 // The emailed link lands back on this page with the session in the fragment.
+const STOP = {};
 async function fromLink() {
   const hash = new URLSearchParams(location.hash.slice(1));
   if (!hash.has("access_token") && !hash.has("error")) return;
   history.replaceState(null, "", location.pathname + location.search);
   if (hash.has("error")) {
+    localStorage.removeItem(PENDING);
     show("step-email");
-    return error("email-error", "That sign-in link didn't work (" + (hash.get("error_description") || hash.get("error")) + "). Send a new one.");
+    error("email-error", "That sign-in link didn't work (" + (hash.get("error_description") || hash.get("error")) + "). Send a new one.");
+    return STOP;
+  }
+  if (!linkExpected()) {
+    show("step-email");
+    error("email-error", "That sign-in link was asked for somewhere else. Send a code from this page instead.");
+    return STOP;
   }
   const token = hash.get("access_token");
   const expiresAt = Number(hash.get("expires_at")) || Math.floor(Date.now() / 1000) + Number(hash.get("expires_in") || 3600);
@@ -398,9 +430,16 @@ async function fromLink() {
 if (MODE === "consent" && !authorizationId) {
   problem("This link is missing its request. Start connecting again from the app you were using.");
 } else {
-  fromLink().then(signedIn);
+  fromLink().then((stop) => (stop === STOP ? null : signedIn())).catch(failed);
 }
 `;
+
+/** Changes with the script and stylesheet, so a page never loads a cached copy of an older one. */
+export const ASSET_VERSION = (() => {
+  let h = 0x811c9dc5;
+  for (const ch of SCRIPT + STYLE) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193) >>> 0;
+  return h.toString(36);
+})();
 
 export interface PageOptions {
   mode: Mode;
@@ -431,8 +470,8 @@ export function renderPage({ mode, realm, brand, base }: PageOptions): string {
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex">
 <title>${consent ? "Connect an app" : "Your account"} · ${b}</title>
-<link rel="stylesheet" href="${base}/assets/account.css">
-<script src="${base}/assets/account.js" defer></script>
+<link rel="stylesheet" href="${base}/assets/account.css?v=${ASSET_VERSION}">
+<script src="${base}/assets/account.js?v=${ASSET_VERSION}" defer></script>
 </head>
 <body>
 <main>
@@ -476,7 +515,9 @@ ${
       }. Its answers go through that app's AI provider.</p>
     <span class="label">It can</span>
     <ul class="card">
-      <li>Read what you can see in ${escapeHtml(names)}</li>
+      <li>Read what you can see in ${
+        escapeHtml(names)
+      }<p class="sub" id="scopes" hidden data-testid="account.scopes"></p></li>
       <li>Add things as you<p class="sub">Marked as added by <span id="client-name-2"></span>. Each app keeps its own limits on what it may change and how much an hour.</p></li>
     </ul>
     <ul class="card">

@@ -19,17 +19,17 @@ token() {
   case $t in go-keyring-base64:*) printf %s "${t#go-keyring-base64:}" | base64 -d ;; *) printf %s "$t" ;; esac
 }
 
-read="--allow-net=api.supabase.com --allow-env=SUPABASE_ACCESS_TOKEN,SMTP_PASS --allow-read=server/auth"
-SUPABASE_ACCESS_TOKEN=$(token) deno run $read server/auth/configure.ts --profile tempo --ref <ref>
-SUPABASE_ACCESS_TOKEN=$(token) SMTP_PASS=… deno run $read server/auth/configure.ts --profile tempo --ref <ref> \
+read=(--allow-net=api.supabase.com --allow-env=SUPABASE_ACCESS_TOKEN,SMTP_PASS --allow-read=server/auth)
+SUPABASE_ACCESS_TOKEN=$(token) deno run "${read[@]}" server/auth/configure.ts --profile tempo --ref <ref>
+SUPABASE_ACCESS_TOKEN=$(token) SMTP_PASS=… deno run "${read[@]}" server/auth/configure.ts --profile tempo --ref <ref> \
   --apply --confirm <ref>
-SUPABASE_ACCESS_TOKEN=$(token) deno run $read --allow-write=server/auth server/auth/configure.ts --profile tempo \
+SUPABASE_ACCESS_TOKEN=$(token) deno run "${read[@]}" --allow-write=server/auth server/auth/configure.ts --profile tempo \
   --ref <ref> --capture   # overwrites profiles/tempo.json and templates/tempo/: review the diff
 
-people="'--allow-net=api.supabase.com,*.supabase.co' --allow-env=SUPABASE_ACCESS_TOKEN,RAK_AUTH_PROJECTS"
+people=('--allow-net=api.supabase.com,*.supabase.co' --allow-env=SUPABASE_ACCESS_TOKEN,RAK_AUTH_PROJECTS)
 export RAK_AUTH_PROJECTS="grak=<ref>,tempo=<ref>"
-SUPABASE_ACCESS_TOKEN=$(token) deno run $people server/auth/people.ts list --identity grak
-SUPABASE_ACCESS_TOKEN=$(token) deno run $people server/auth/people.ts add someone@example.com --identity grak \
+SUPABASE_ACCESS_TOKEN=$(token) deno run "${people[@]}" server/auth/people.ts list --identity grak
+SUPABASE_ACCESS_TOKEN=$(token) deno run "${people[@]}" server/auth/people.ts add someone@example.com --identity grak \
   --apps tempo --dry-run
 ```
 

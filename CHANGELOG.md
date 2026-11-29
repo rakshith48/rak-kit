@@ -3,7 +3,7 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
-## Unreleased
+## 0.1.0 (2026-11-29)
 
 ### Added
 - `RakAuthUI` (iOS): `RakSignInView`, a native sign-in screen (email, code or link, Sign in with

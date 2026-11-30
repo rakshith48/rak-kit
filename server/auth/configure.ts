@@ -18,7 +18,6 @@
 
 import { Management } from "./api.ts";
 import {
-  type Config,
   DEFAULT_SENDER_DOMAIN,
   describe,
   desiredConfig,
@@ -27,6 +26,7 @@ import {
   patchBody,
   type Profile,
   profileFrom,
+  settledDiff,
   validDomain,
   validRef,
 } from "./lib.ts";
@@ -75,8 +75,7 @@ async function main(args: string[]): Promise<number> {
   const smtpPass = Deno.env.get("SMTP_PASS");
   if (!changes.length && !smtpPass) return 0;
   await api.patchAuthConfig(ref, patchBody(desired, changes, smtpPass));
-  const after: Config = await api.authConfig(ref);
-  const left = diff(after, desired);
+  const left = await settledDiff(() => api.authConfig(ref), desired);
   if (left.length) {
     console.error(`applied, but ${left.length} key(s) still differ:\n${describe(left)}`);
     return 1;

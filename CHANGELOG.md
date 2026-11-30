@@ -3,6 +3,15 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.8.1 (2026-11-30)
+
+### Fixed
+- `server/auth/configure.ts --apply`: the read-back retries every 10 seconds, up to 7 reads, before it reports keys that
+  still differ. The Management API can take about half a minute to show a PATCH, and the single immediate read reported
+  a false failure.
+
+Nothing in the Swift products changed.
+
 ## 0.8.0 (2026-11-30)
 
 Tempo's own sign-in is retired at once rather than after an overlap, and Sign in with Apple is off for Rak's apps,

@@ -1,5 +1,15 @@
 import { assertEquals, assertThrows } from "jsr:@std/assert@1";
-import { type Config, describe, desiredConfig, diff, parseArgs, patchBody, type Profile, profileFrom } from "./lib.ts";
+import {
+  type Config,
+  describe,
+  desiredConfig,
+  diff,
+  parseArgs,
+  patchBody,
+  type Profile,
+  profileFrom,
+  settledDiff,
+} from "./lib.ts";
 
 const profile: Profile = {
   name: "demo",
@@ -224,4 +234,26 @@ Deno.test("email sign-in is on unless the profile turns it off, and --capture re
   const dataOnly = desiredConfig({ ...profile, emailSignIn: false }, { senderDomain: "mail.example.test" }, read);
   assertEquals(dataOnly.external_email_enabled, false);
   assertEquals(profileFrom("demo", dataOnly, "mail.example.test").profile.emailSignIn, false);
+});
+
+Deno.test("the read-back waits for a slow apply to show", async () => {
+  const reads = [{ site_url: "old" }, { site_url: "old" }, { site_url: "new" }];
+  let calls = 0;
+  const left = await settledDiff(() => Promise.resolve(reads[calls++]), { site_url: "new" }, 7, 0);
+  assertEquals(left, []);
+  assertEquals(calls, 3);
+});
+
+Deno.test("the read-back gives up after its attempts and says what still differs", async () => {
+  let calls = 0;
+  const left = await settledDiff(() => Promise.resolve((calls++, { site_url: "old" })), { site_url: "new" }, 3, 0);
+  assertEquals(left, [{ key: "site_url", from: "old", to: "new" }]);
+  assertEquals(calls, 3);
+});
+
+Deno.test("the read-back reads once when the apply already shows", async () => {
+  let calls = 0;
+  const left = await settledDiff(() => Promise.resolve((calls++, { site_url: "new" })), { site_url: "new" }, 7, 60_000);
+  assertEquals(left, []);
+  assertEquals(calls, 1);
 });

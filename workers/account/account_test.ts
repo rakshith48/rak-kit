@@ -4,13 +4,11 @@ import { clientLabel, joinNames, redirectHost, safeDecisionUrl, SCRIPT, STYLE } 
 import { createHandler } from "./src/index.ts";
 
 const ID = "https://identity.example.com";
-const OLD = "https://older.example.com";
 const env = {
   IDENTITY_URL: ID,
   IDENTITY_ANON_KEY: "anon-key-for-tests-0123456789",
   BRAND: "Test Apps",
   APPS: JSON.stringify([{ prefix: "reader", name: "Reader", home: "/reader" }, { prefix: "gym", name: "Gym" }]),
-  REALMS: JSON.stringify({ gym: { url: OLD, anonKey: "older-anon-key-0123456789", name: "Gym" } }),
 };
 const handle = createHandler();
 const get = (path: string, method = "GET") => handle(new Request("https://apps.example.com" + path, { method }), env);
@@ -47,17 +45,15 @@ Deno.test("the consent page names every app one consent covers", async () => {
   }
 });
 
-Deno.test("an older project's consent page signs in against that project only", async () => {
-  const res = get("/account/gym/oauth/consent");
-  assertEquals(res.status, 200);
-  assertMatch(res.headers.get("Content-Security-Policy")!, /connect-src https:\/\/older\.example\.com(;|$)/);
-  const html = await res.text();
-  assertMatch(html, /data-realm="gym"/);
-  assertMatch(html, /data-supabase-url="https:\/\/older\.example\.com"/);
-  assertMatch(html, /in Gym\./);
-  const other = get("/account/gym/anything");
-  assertEquals(other.status, 302);
-  assertEquals(other.headers.get("Location"), "/account");
+Deno.test("a retired page under /account, such as an older project's consent page, lands on the account page", () => {
+  for (
+    const path of ["/account/tempo/oauth/consent?authorization_id=z", "/account/gym", "/account/nope/oauth/consent"]
+  ) {
+    const res = get(path);
+    assertEquals(res.status, 302, path);
+    assertEquals(res.headers.get("Location"), "/account");
+    assertEquals(res.headers.get("Cache-Control"), "no-store");
+  }
 });
 
 Deno.test("assets, redirects, methods and unknown paths", async () => {
@@ -71,8 +67,7 @@ Deno.test("assets, redirects, methods and unknown paths", async () => {
   assertEquals(get("/account", "POST").status, 405);
   assertEquals(get("/elsewhere").status, 404);
   assertEquals(get("/accounts").status, 404);
-  assertEquals(get("/account/nope").status, 404);
-  assertEquals(get("/account/nope/oauth/consent").status, 404);
+  assertEquals(get("/account/nope").status, 302);
   const head = get("/account", "HEAD");
   assertEquals(head.status, 200);
   assertEquals(head.body, null);
@@ -86,7 +81,6 @@ Deno.test("the page script is valid JavaScript and keeps its backslashes", () =>
 });
 
 Deno.test("configuration is checked before anything is served", () => {
-  const key = env.IDENTITY_ANON_KEY;
   assertThrows(() => parseConfig({ ...env, IDENTITY_URL: "http://identity.example.com" }));
   assertThrows(() => parseConfig({ ...env, IDENTITY_URL: ID + "/auth/v1" }));
   assertThrows(() => parseConfig({ ...env, IDENTITY_ANON_KEY: "short" }));
@@ -96,16 +90,12 @@ Deno.test("configuration is checked before anything is served", () => {
   assertThrows(() =>
     parseConfig({ ...env, APPS: JSON.stringify([{ prefix: "a", name: "A" }, { prefix: "a", name: "B" }]) })
   );
-  assertThrows(() =>
-    parseConfig({ ...env, REALMS: JSON.stringify({ assets: { url: OLD, anonKey: key, name: "X" } }) })
-  );
   assertThrows(() => parseConfig({ ...env, BRAND: "<x>" }));
   assertThrows(() =>
     parseConfig({ ...env, APPS: JSON.stringify([{ prefix: "a", name: "A", home: "//evil.example" }]) })
   );
-  const config = parseConfig({ ...env, BRAND: "", REALMS: undefined });
+  const config = parseConfig({ ...env, BRAND: "" });
   assertEquals(config.brand, "Your apps");
-  assertEquals(config.realms.size, 0);
   assertEquals(config.identity.apps[1], { prefix: "gym", name: "Gym" });
 });
 

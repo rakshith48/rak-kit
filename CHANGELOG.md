@@ -3,6 +3,28 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.8.0 (2026-11-30)
+
+Tempo's own sign-in is retired, and Sign in with Apple is off for Rak's apps (Rak: "No no, do everything then and
+there. No waiting and stuff"; "These are just personal apps and should be allowed to sign in just by me and my
+partner. So don't need apple sign in and stuff.").
+
+### Breaking
+- `workers/account`: the `REALMS` var and the `/account/<realm>/oauth/consent` pages are gone; the identity project is
+  the only realm. Any other path under `/account` now answers 302 to `/account` instead of 404. Migration: deploy
+  without `REALMS` (a deployed Worker that still has it ignores it).
+
+### Changed
+- `server/auth/configure.ts`: a profile may set `emailSignIn: false` (default true) to turn the email provider off,
+  and `--capture` reads it. Apple off with no client IDs now clears `external_apple_client_id` and
+  `external_apple_additional_client_ids` instead of leaving them as they were.
+- `tempo` profile: a data project. Email sign-in, Sign in with Apple and the OAuth server (with dynamic registration)
+  are off; sign-up stays closed.
+- `grak` profile (the identity project): Sign in with Apple off and its client IDs cleared. The emailed code and link
+  are unchanged.
+
+Nothing in the Swift products changed: an app on 0.7.0 needs no bump.
+
 ## 0.7.0 (2026-11-30)
 
 ### Added

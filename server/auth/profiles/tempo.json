@@ -13,21 +13,20 @@
   "otpExpirySeconds": 3600,
   "emailsPerHour": 30,
   "disableSignup": true,
+  "emailSignIn": false,
   "siteURL": "https://app.rakramprakash.com",
   "redirectURLs": [
     "tempo://auth-callback",
     "https://app.rakramprakash.com/account/**"
   ],
   "oauthServer": {
-    "enabled": true,
+    "enabled": false,
     "authorizationPath": "/account/tempo/oauth/consent",
-    "dynamicRegistration": true
+    "dynamicRegistration": false
   },
   "apple": {
-    "enabled": true,
-    "clientIds": [
-      "com.rakshith.tempo"
-    ]
+    "enabled": false,
+    "clientIds": []
   },
   "templates": {
     "magic_link": {

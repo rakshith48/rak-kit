@@ -28,11 +28,8 @@
     "dynamicRegistration": true
   },
   "apple": {
-    "enabled": true,
-    "clientIds": [
-      "com.rakshith.tempo",
-      "com.rakshith.grakreader"
-    ]
+    "enabled": false,
+    "clientIds": []
   },
   "templates": {
     "magic_link": {

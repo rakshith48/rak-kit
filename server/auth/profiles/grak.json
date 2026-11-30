@@ -9,9 +9,12 @@
     "port": 587,
     "userLocal": "grak-auth"
   },
-  "otpLength": 6,
-  "otpExpirySeconds": 3600,
-  "emailsPerHour": 30,
+  "otpLength": 8,
+  "otpExpirySeconds": 600,
+  "emailsPerHour": 45,
+  "verifiesPerFiveMinutes": 15,
+  "secondsBetweenEmails": 180,
+  "passwordChangeNeedsCode": true,
   "disableSignup": true,
   "siteURL": "https://app.rakramprakash.com",
   "redirectURLs": [

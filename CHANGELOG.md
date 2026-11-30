@@ -3,6 +3,21 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.9.1 (2026-11-30)
+
+The identity project's sign-in code and email limits, tightened.
+
+### Added
+- `server/auth`: three optional profile keys, written only when a profile names them: `verifiesPerFiveMinutes`
+  (`rate_limit_verify`), `secondsBetweenEmails` (`smtp_max_frequency`) and `passwordChangeNeedsCode`
+  (`security_update_password_require_reauthentication`). `--capture` reads them back.
+
+### Changed
+- `server/auth/profiles/grak.json`: the emailed code is 8 digits and lasts 10 minutes (was 6 digits, an hour); 15 code
+  or link checks per 5 minutes per IP address (was 30); one email per address every 3 minutes (was 1 a minute) under a
+  project allowance of 45 an hour (was 30), so one address can't use up the hour; setting a password from a session
+  needs an emailed code. Apps whose code field takes 6 digits need 8; the emailed link keeps working meanwhile.
+
 ## 0.9.0 (2026-11-30)
 
 An app whose backend acts with each person's own account at an outside service can join the one MCP server: people link

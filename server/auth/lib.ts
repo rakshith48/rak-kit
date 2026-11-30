@@ -13,6 +13,12 @@ export interface Profile {
   otpLength: number;
   otpExpirySeconds: number;
   emailsPerHour: number;
+  /** Code and link verifications per 5 minutes per IP address (rate_limit_verify). Unset leaves it as it is. */
+  verifiesPerFiveMinutes?: number;
+  /** Seconds before the same address can be sent another email (smtp_max_frequency). Unset leaves it as it is. */
+  secondsBetweenEmails?: number;
+  /** Setting a password from a session needs an emailed code first. Unset leaves it as it is. */
+  passwordChangeNeedsCode?: boolean;
   disableSignup: boolean;
   /**
    * Whether the project signs people in by email (code or link). Default true. False leaves a data
@@ -54,6 +60,9 @@ export function desiredConfig(profile: Profile, options: Options, readTemplate: 
     mailer_otp_length: profile.otpLength,
     mailer_otp_exp: profile.otpExpirySeconds,
     rate_limit_email_sent: profile.emailsPerHour,
+    rate_limit_verify: profile.verifiesPerFiveMinutes,
+    smtp_max_frequency: profile.secondsBetweenEmails,
+    security_update_password_require_reauthentication: profile.passwordChangeNeedsCode,
     disable_signup: profile.disableSignup,
     external_email_enabled: profile.emailSignIn ?? true,
     site_url: profile.siteURL,
@@ -73,6 +82,7 @@ export function desiredConfig(profile: Profile, options: Options, readTemplate: 
     config.external_apple_client_id = ids.length ? ids.join(",") : null;
     config.external_apple_additional_client_ids = null;
   }
+  for (const key of Object.keys(config)) if (config[key] === undefined) delete config[key];
   for (const [name, template] of Object.entries(profile.templates)) {
     if (!template) continue;
     config[`mailer_subjects_${name}`] = template.subject;
@@ -188,6 +198,11 @@ export function profileFrom(
     otpLength: Number(current.mailer_otp_length),
     otpExpirySeconds: Number(current.mailer_otp_exp),
     emailsPerHour: Number(current.rate_limit_email_sent),
+    verifiesPerFiveMinutes: current.rate_limit_verify == null ? undefined : Number(current.rate_limit_verify),
+    secondsBetweenEmails: current.smtp_max_frequency == null ? undefined : Number(current.smtp_max_frequency),
+    passwordChangeNeedsCode: current.security_update_password_require_reauthentication == null
+      ? undefined
+      : current.security_update_password_require_reauthentication === true,
     disableSignup: current.disable_signup === true,
     emailSignIn: current.external_email_enabled !== false,
     siteURL: String(current.site_url ?? ""),

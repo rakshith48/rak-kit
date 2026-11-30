@@ -69,10 +69,12 @@ export function bearer(req: Request): string | null {
   return match ? match[1] : null;
 }
 
-const ALGORITHMS: Record<
-  string,
-  { import: EcKeyImportParams | RsaHashedImportParams; verify: AlgorithmIdentifier | EcdsaParams }
-> = {
+// Typed from WebCrypto's own signatures rather than the DOM's names, so the file also type-checks
+// against @cloudflare/workers-types, which has no EcKeyImportParams and friends.
+type ImportParams = Parameters<typeof crypto.subtle.importKey>[2];
+type VerifyParams = Parameters<typeof crypto.subtle.verify>[0];
+
+const ALGORITHMS: Record<string, { import: ImportParams; verify: VerifyParams }> = {
   ES256: { import: { name: "ECDSA", namedCurve: "P-256" }, verify: { name: "ECDSA", hash: "SHA-256" } },
   RS256: {
     import: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
@@ -133,11 +135,13 @@ export function createTokenVerifier(options: VerifierOptions): VerifyToken {
       const alg = jwk.alg ?? (jwk.kty === "EC" ? "ES256" : jwk.kty === "RSA" ? "RS256" : "");
       const params = Object.hasOwn(ALGORITHMS, alg) ? ALGORITHMS[alg] : undefined;
       if (!jwk.kid || !params || (alg === "ES256" && jwk.crv !== "P-256")) continue;
-      const { kid: _kid, alg: _alg, key_ops: _ops, use: _use, ...material } = jwk as Record<string, unknown>;
+      const { kid: _kid, alg: _alg, key_ops: _ops, use: _use, ...material } = jwk as unknown as Record<string, unknown>;
       try {
         keys.set(jwk.kid, {
           alg,
-          key: await crypto.subtle.importKey("jwk", material as JsonWebKey, params.import, false, ["verify"]),
+          key: await crypto.subtle.importKey("jwk", material as unknown as JsonWebKey, params.import, false, [
+            "verify",
+          ]),
         });
       } catch {
         // a malformed key is skipped; a token that names it fails as an unknown key
@@ -155,6 +159,10 @@ export function createTokenVerifier(options: VerifierOptions): VerifyToken {
     const stale = now() - set.fetchedAt > ttl || !set.keys.has(kid);
     if (stale && sinceTry > REFETCH_COOLDOWN_SECONDS) {
       set.inflight ??= load(url, set).finally(() => set!.inflight = undefined);
+    }
+    // A request that arrives while another's fetch is running waits for it: the cooldown above
+    // starts with that fetch, so without this a cold isolate refused every concurrent request.
+    if (set.inflight) {
       try {
         await set.inflight;
       } catch (error) {

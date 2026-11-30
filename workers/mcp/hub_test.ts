@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { parseConfig, readReply, route } from "./src/hub.ts";
+import { parseConfig, readReply, route, type Tool } from "./src/hub.ts";
 import { createHandler, withCors } from "./src/index.ts";
 
 const ISS = "https://identity.example.com/auth/v1";
@@ -276,4 +276,134 @@ Deno.test("configuration and routing", () => {
     result: {},
   });
   assertEquals(readReply("application/json", "not json", 1), null);
+});
+
+// An app whose backend holds each person's credential for an outside service (Gather): the hub
+// must hand it only the caller's own token, refuse anything else before the app sees it, and show
+// nothing, without an error, to a person the app has nothing for.
+const LINKED = [...APPS, { prefix: "gather", name: "Gather", url: "https://gather.example.com/mcp" }];
+const linkedEnv = { APPS: JSON.stringify(LINKED), IDENTITY_ISSUER: ISS };
+const forger = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+async function signed(claims: Record<string, unknown>, key = pair.privateKey) {
+  const input = `${enc({ alg: "ES256", kid: "k1", typ: "JWT" })}.${
+    enc({ iss: ISS, aud: "authenticated", role: "authenticated", exp: NOW + 600, client_id: "c1", ...claims })
+  }`;
+  const sig = new Uint8Array(
+    await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(input)),
+  );
+  return `${input}.${b64(sig)}`;
+}
+const WRITE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
+const HOLDING_SCHEMA = {
+  type: "object",
+  properties: { holding_id: { type: "string" }, units: { type: "number", exclusiveMinimum: 0 } },
+  required: ["holding_id", "units"],
+};
+
+/** A hub in front of grak, tempo and a Gather backend that has a credential for `linked` subs only. */
+function linkedHub(linked: Set<string>) {
+  const gatherSaw: string[] = [];
+  const handle = createHandler((url: string, init?: RequestInit) => {
+    if (url === `${ISS}/.well-known/jwks.json`) return Promise.resolve(Response.json({ keys: [jwk] }));
+    const auth = new Headers(init?.headers).get("Authorization") ?? "";
+    const body = JSON.parse(String(init?.body));
+    const reply = (result: unknown) => Promise.resolve(Response.json({ jsonrpc: "2.0", id: body.id, result }));
+    if (url !== LINKED[2].url) return reply({ tools: [{ name: "get_profile", inputSchema: { type: "object" } }] });
+    gatherSaw.push(auth);
+    const sub = JSON.parse(atob(auth.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sub;
+    if (body.method === "tools/list") {
+      return reply({
+        tools: linked.has(sub)
+          ? [
+            {
+              name: "get_net_worth",
+              inputSchema: { type: "object" },
+              annotations: { readOnlyHint: true, openWorldHint: false },
+            },
+            { name: "update_holding", inputSchema: HOLDING_SCHEMA, annotations: WRITE },
+          ]
+          : [],
+      });
+    }
+    return reply({ content: [{ type: "text", text: `net worth of ${sub}` }] });
+  });
+  const post = (message: unknown, bearer: string) =>
+    handle(
+      new Request("https://hub.example.com/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${bearer}` },
+        body: JSON.stringify(message),
+      }),
+      linkedEnv,
+    );
+  return { post, gatherSaw };
+}
+
+Deno.test("an app with nothing for a person lists no tools for them, without an error, and the others still list", async () => {
+  const { post } = linkedHub(new Set(["rak"]));
+  const names = async (sub: string) =>
+    (await (await post(rpc(1, "tools/list"), await signed({ sub }))).json()).result.tools.map((t: Tool) => t.name);
+  assertEquals(await names("rak"), [
+    "grak_get_profile",
+    "tempo_get_profile",
+    "gather_get_net_worth",
+    "gather_update_holding",
+  ]);
+  const unlinked = await post(rpc(2, "tools/list"), await signed({ sub: "test-user" }));
+  assertEquals(unlinked.status, 200);
+  const body = await unlinked.json();
+  assertEquals(body.error, undefined);
+  assertEquals(body.result.tools.map((t: Tool) => t.name), ["grak_get_profile", "tempo_get_profile"]);
+});
+
+Deno.test("each request reaches an app with that caller's own token and no one else's", async () => {
+  const { post, gatherSaw } = linkedHub(new Set(["rak", "partner"]));
+  const tokens = { rak: await signed({ sub: "rak" }), partner: await signed({ sub: "partner" }) };
+  const answers = await Promise.all(
+    (["rak", "partner", "rak", "partner"] as const).map(async (who) => {
+      const res = await (await post(rpc(3, "tools/call", { name: "gather_get_net_worth", arguments: {} }), tokens[who]))
+        .json();
+      return [who, res.result.content[0].text];
+    }),
+  );
+  for (const [who, text] of answers) assertEquals(text, `net worth of ${who}`);
+  assertEquals(gatherSaw.length, 4);
+  assertEquals(gatherSaw.filter((a) => a === `Bearer ${tokens.rak}`).length, 2);
+  assertEquals(gatherSaw.filter((a) => a === `Bearer ${tokens.partner}`).length, 2);
+});
+
+Deno.test("a forged, mismatched or session token never reaches an app", async () => {
+  const { post, gatherSaw } = linkedHub(new Set(["rak"]));
+  const real = await signed({ sub: "test-user" });
+  const [head, , sig] = real.split(".");
+  const swapped = `${head}.${
+    enc({ iss: ISS, sub: "rak", aud: "authenticated", role: "authenticated", exp: NOW + 600, client_id: "c1" })
+  }.${sig}`;
+  const bad = {
+    "signed by another key": await signed({ sub: "rak" }, forger.privateKey),
+    "another person's sub under a real signature": swapped,
+    "another issuer": await signed({ sub: "rak", iss: OTHER }),
+    "a session token (no client_id)": await signed({ sub: "rak", client_id: undefined }),
+    "expired": await signed({ sub: "rak", exp: NOW - 600 }),
+    "for another audience": await signed({ sub: "rak", aud: "service_role" }),
+  };
+  for (const [why, t] of Object.entries(bad)) {
+    for (
+      const message of [rpc(1, "tools/list"), rpc(2, "tools/call", { name: "gather_get_net_worth", arguments: {} })]
+    ) {
+      const res = await post(message, t);
+      assertEquals(res.status, 401, why);
+    }
+  }
+  assertEquals(gatherSaw, []);
+});
+
+Deno.test("write tools keep their schema and annotations through the hub", async () => {
+  const { post } = linkedHub(new Set(["rak"]));
+  const list = await (await post(rpc(1, "tools/list"), await signed({ sub: "rak" }))).json();
+  const update = list.result.tools.find((t: Tool) => t.name === "gather_update_holding");
+  assertEquals(update.annotations, WRITE);
+  assertEquals(update.inputSchema, HOLDING_SCHEMA);
+  const read = list.result.tools.find((t: Tool) => t.name === "gather_get_net_worth");
+  assertEquals(read.annotations, { readOnlyHint: true, openWorldHint: false });
 });

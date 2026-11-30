@@ -19,6 +19,13 @@ AI client ──OAuth (DCR, consent, token)──▶ identity project (Supabase 
 - **Tokens** must come from the identity issuer, be signed by its JWKS, and carry a `client_id` (an OAuth client's
   token, not an app's own session). A refused token is a 401 the client answers by signing in again. A JWKS outage is a
   503 with `Retry-After`, so clients don't throw a good credential away.
+- **Nothing for a person** is an empty list, not an error. An app whose backend needs a person's own account with an
+  outside service (linked once on the account page, `workers/account` "Linked accounts") lists no tools for anyone who
+  hasn't linked it, the test users included, and its tools simply aren't in their `tools/list`.
+- **Write tools** reach the client exactly as the app describes them: name prefixed, title and description naming the
+  app, and `inputSchema`, `annotations` (`readOnlyHint`, `destructiveHint`, …) and everything else unchanged. The
+  client's own confirmation for writes is what guards them, as it is for clients connected to the app directly; the hub
+  adds and removes none.
 - **Failures** of one app don't break the others. If an app is down or refuses the token, its tools are missing from
   `tools/list` and its calls return a tool error that names it.
 - **CORS** is sent only to the AI-client origins in `deno/mcp/http.ts`.
@@ -53,7 +60,9 @@ npx wrangler deploy --var APPS:'[…]' --var IDENTITY_ISSUER:https://<ref>.supab
 ```
 
 The Worker runs on the free plan and makes no paid bindings. An app joins by adding an entry to `APPS`. Its MCP function
-must accept identity-issuer tokens (the kit's `createTokenVerifier` in `deno/mcp`).
+must accept identity-issuer tokens (the kit's `createTokenVerifier` in `deno/mcp`). An app's endpoint may be another
+Worker in this account: the hub's `global_fetch_strictly_public` flag (wrangler.toml) sends that fetch over the public
+internet, without which the runtime refuses it with error 1042.
 
 ## End-to-end proof
 
@@ -61,9 +70,12 @@ must accept identity-issuer tokens (the kit's `createTokenVerifier` in `deno/mcp
 consent (approved through the identity project's consent API, as the consent page does), the token exchange,
 `tools/list` with every prefix, and a read and a write per app. With `CAPS=1` it also checks that each app's write cap
 still trips through the hub. With `DIRECT_URLS` it checks that each app's own endpoint takes the same token, so clients
-connected straight to an app keep working. Use a test user's session only:
+connected straight to an app keep working. `ABSENT_PREFIXES` names apps that have nothing for the test user (one that
+needs a linked account): their tools must be absent and a call to one must come back as that app's tool error. Use a
+test user's session only:
 
 ```sh
 cd e2e && npm ci
-HUB_URL=… IDENTITY_URL=https://<ref>.supabase.co IDENTITY_ANON_KEY=… USER_TOKEN=… [CAPS=1] [DIRECT_URLS=<app mcp url>,…] node e2e.mjs
+HUB_URL=… IDENTITY_URL=https://<ref>.supabase.co IDENTITY_ANON_KEY=… USER_TOKEN=… [CAPS=1] [DIRECT_URLS=<app mcp url>,…] \
+  [ABSENT_PREFIXES=<prefix>,…] node e2e.mjs
 ```

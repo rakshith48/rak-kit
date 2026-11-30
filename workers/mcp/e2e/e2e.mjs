@@ -5,14 +5,18 @@
 //
 //   HUB_URL=https://rak-mcp.<sub>.workers.dev/mcp \
 //   IDENTITY_URL=https://<ref>.supabase.co IDENTITY_ANON_KEY=… USER_TOKEN=<a test user's session> \
-//   [CAPS=1] [DIRECT_URLS=<app mcp url>,…] node e2e.mjs
+//   [CAPS=1] [DIRECT_URLS=<app mcp url>,…] [ABSENT_PREFIXES=<prefix>,…] node e2e.mjs
+//
+// ABSENT_PREFIXES names apps that have nothing for this person (an app that needs an account linked
+// first, and the test user has none): their tools must be missing from the list, and calling one
+// must be a tool error from that app rather than a protocol error.
 //
 // USER_TOKEN stands in for the person on the consent page: the script approves the authorization
 // through the identity project's consent API, as the page does. Only ever a test user's.
 // Prints a JSON summary of names and counts, never tokens or row contents.
 import { Client, StreamableHTTPClientTransport, UnauthorizedError } from "@modelcontextprotocol/client";
 
-const { HUB_URL, IDENTITY_URL, IDENTITY_ANON_KEY, USER_TOKEN, CAPS, DIRECT_URLS } = process.env;
+const { HUB_URL, IDENTITY_URL, IDENTITY_ANON_KEY, USER_TOKEN, CAPS, DIRECT_URLS, ABSENT_PREFIXES } = process.env;
 for (const [k, v] of Object.entries({ HUB_URL, IDENTITY_URL, IDENTITY_ANON_KEY, USER_TOKEN })) {
   if (!v) throw new Error(`set ${k}`);
 }
@@ -118,6 +122,14 @@ check(
   }`,
 );
 
+for (const prefix of (ABSENT_PREFIXES ?? "").split(",").filter(Boolean)) {
+  check(
+    `${prefix}: no tools for a person it has nothing for`,
+    !names.some((n) => n.startsWith(prefix + "_")),
+    `${names.filter((n) => n.startsWith(prefix + "_")).length} listed`,
+  );
+}
+
 const call = async (name, args = {}) => {
   const res = await client.callTool({ name, arguments: args });
   return {
@@ -139,6 +151,14 @@ const tempoWrite = await call("tempo_log_body_measurement", { weight_kg: 70.5, i
 check("tempo write: tempo_log_body_measurement", !tempoWrite.isError, why(tempoWrite));
 const unknown = await client.callTool({ name: "nope_tool", arguments: {} }).then(() => null, (e) => e);
 check("an unknown prefix is a protocol error", !!unknown);
+for (const prefix of (ABSENT_PREFIXES ?? "").split(",").filter(Boolean)) {
+  const res = await client.callTool({ name: `${prefix}_probe`, arguments: {} }).then((r) => r, (e) => e);
+  check(
+    `${prefix}: a call by a person it has nothing for is that app's tool error`,
+    res?.isError === true,
+    res instanceof Error ? res.message.slice(0, 80) : "",
+  );
+}
 
 if (CAPS) {
   const trip = async (label, max, write) => {

@@ -117,6 +117,14 @@ Deno.test("requires an OAuth client_id when asked", async () => {
   assertEquals((await verify(await sign(a, claims({ client_id: "c1" })))).client_id, "c1");
 });
 
+Deno.test("concurrent first requests share one key fetch and all verify", async () => {
+  const { a, fetched, verify } = await setup();
+  const tokens = await Promise.all([1, 2, 3, 4].map((i) => sign(a, claims({ sub: `user-${i}` }))));
+  const subs = (await Promise.all(tokens.map((t) => verify(t)))).map((c) => c.sub);
+  assertEquals(subs, ["user-1", "user-2", "user-3", "user-4"]);
+  assertEquals(fetched.length, 1);
+});
+
 Deno.test("an unknown kid refetches once, then waits out a cooldown; a rotated key is picked up", async () => {
   const { a, jwks, fetched, verify, tick } = await setup();
   await verify(await sign(a, claims()));

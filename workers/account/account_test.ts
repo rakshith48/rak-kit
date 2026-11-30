@@ -119,3 +119,54 @@ Deno.test("decision URLs, hosts and labels", () => {
   assertEquals(joinNames(["A"]), "A");
   assertEquals(joinNames(["A", "B", "C"]), "A, B and C");
 });
+
+Deno.test("accounts to link: only on the home page, with each backend's origin and nothing else allowed to connect", async () => {
+  const linked = {
+    ...env,
+    LINKS: JSON.stringify([{ prefix: "ledger", name: "Ledger", url: "https://ledger.example.com" }]),
+  };
+  const at = (path: string) => handle(new Request("https://apps.example.com" + path), linked);
+  const home = at("/account");
+  assertMatch(
+    home.headers.get("Content-Security-Policy")!,
+    /connect-src https:\/\/identity\.example\.com https:\/\/ledger\.example\.com(;|$)/,
+  );
+  const html = await home.text();
+  assertMatch(
+    html,
+    /data-links="\[\{&quot;prefix&quot;:&quot;ledger&quot;,&quot;name&quot;:&quot;Ledger&quot;,&quot;url&quot;:&quot;https:\/\/ledger\.example\.com&quot;\}\]"/,
+  );
+  for (
+    const id of ["account.links", "account.stepLink", "account.linkEmail", "account.linkPaste", "account.linkFinish"]
+  ) {
+    assert(html.includes('data-testid="' + id + '"'), id);
+  }
+  assert(!/password/i.test(html.replace("never asks for a password", "")), "no password field");
+  const consent = at("/account/oauth/consent?authorization_id=abc");
+  assertMatch(consent.headers.get("Content-Security-Policy")!, /connect-src https:\/\/identity\.example\.com(;|$)/);
+  const consentHtml = await consent.text();
+  assertMatch(consentHtml, /data-links="\[\]"/);
+  assert(!consentHtml.includes("step-link"));
+
+  const plain = await get("/account").text();
+  assert(!plain.includes("account.links") && !plain.includes("step-link"), "no section without LINKS");
+  assert(SCRIPT.includes('link.url + "/link" + path'), "the page calls only each backend's link API");
+});
+
+Deno.test("LINKS is checked like the rest of the configuration", () => {
+  assertEquals(parseConfig(env).links, []);
+  const ok = parseConfig({
+    ...env,
+    LINKS: JSON.stringify([{ prefix: "ledger", name: "Ledger", url: "https://ledger.example.com/" }]),
+  });
+  assertEquals(ok.links, [{ prefix: "ledger", name: "Ledger", url: "https://ledger.example.com" }]);
+  for (
+    const bad of [
+      { prefix: "Ledger", name: "Ledger", url: "https://ledger.example.com" },
+      { prefix: "ledger", name: "<b>", url: "https://ledger.example.com" },
+      { prefix: "ledger", name: "Ledger", url: "http://ledger.example.com" },
+      { prefix: "ledger", name: "Ledger", url: "https://ledger.example.com/link" },
+    ]
+  ) assertThrows(() => parseConfig({ ...env, LINKS: JSON.stringify([bad]) }), Error, undefined, JSON.stringify(bad));
+  assertThrows(() => parseConfig({ ...env, LINKS: "{}" }));
+});

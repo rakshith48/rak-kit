@@ -3,6 +3,39 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.9.0 (2026-11-30)
+
+An app whose backend acts with each person's own account at an outside service can join the one MCP server: people link
+that account once on the account page, and the hub shows the app's tools only to those who have.
+
+### Added
+- `workers/account`: optional `LINKS` var. The home page gains **Linked accounts**: per entry, its state from the
+  backend's link API (`GET/POST/DELETE <url>/link`, `POST <url>/link/send`, README "Linked accounts") and **Link** /
+  **Unlink**. Linking has the service email the person a sign-in link and takes the pasted link back; no password field.
+  The home page's CSP `connect-src` allows exactly the identity project and each `LINKS` origin; the consent page's is
+  unchanged.
+- `workers/mcp/e2e`: `ABSENT_PREFIXES` checks that an app with nothing for the test user lists no tools and answers a
+  call with its own tool error.
+- `workers/mcp` tests: an app with nothing for a person lists nothing and errors nowhere; each request reaches an app
+  with only that caller's token, under concurrency; a token signed by another key, with another person's `sub` under a
+  real signature, from another issuer, without `client_id`, expired or for another audience never reaches an app;
+  write tools keep their `inputSchema` and `annotations`.
+
+### Changed
+- `workers/mcp`: `global_fetch_strictly_public`, so an app's endpoint may be another Worker in the same account (the
+  runtime otherwise refuses that fetch with error 1042). The `initialize` instructions say an app lists no tools for a
+  person it has nothing for, and `serverInfo.version` is 0.9.0.
+
+### Fixed
+- `deno/mcp/token.ts`: concurrent requests on a cold verifier all waited for the one JWKS fetch only if they arrived
+  more than 30 seconds after it began; the others were refused with "no key of the issuer matches the token's kid". A
+  cold hub isolate fanning in several requests at once could answer some with a 401. Every request now waits for a
+  fetch in flight. Apps that vendor `deno/mcp` should sync to 0.9.0.
+- `deno/mcp/token.ts` type-checks against `@cloudflare/workers-types` as well as Deno's DOM types (WebCrypto
+  parameter types are taken from `crypto.subtle`'s own signatures).
+
+Nothing in the Swift products changed: an app on 0.8.1 needs no bump.
+
 ## 0.8.1 (2026-11-30)
 
 ### Fixed

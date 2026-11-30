@@ -49,12 +49,12 @@ each app must still enforce its own rules: row-level security, its own write cap
 
 The registry and the issuer are deploy-time vars. They are never committed here, because this repo is public:
 
-| Var                 | Value                                                                                            |
-| ------------------- | ------------------------------------------------------------------------------------------------ |
-| `APPS`              | `[{"prefix":"grak","name":"GRak Reader","url":"https://<ref>.supabase.co/functions/v1/mcp"}, …]` |
-| `IDENTITY_ISSUER`   | `https://<identity-ref>.supabase.co/auth/v1`                                                     |
-| `IDENTITY_ANON_KEY` | the identity project's publishable key: the session check sends it as `apikey`                   |
-| `PUBLIC_ORIGINS`    | optional: comma-separated https origins that proxy to the hub, for example the apps' web origin  |
+| Var                 | Value                                                                                           |
+| ------------------- | ----------------------------------------------------------------------------------------------- |
+| `APPS`              | `[{"prefix":"grak","name":"Reader","url":"https://<ref>.supabase.co/functions/v1/mcp"}, …]`     |
+| `IDENTITY_ISSUER`   | `https://<identity-ref>.supabase.co/auth/v1`                                                    |
+| `IDENTITY_ANON_KEY` | the identity project's publishable key: the session check sends it as `apikey`                  |
+| `PUBLIC_ORIGINS`    | optional: comma-separated https origins that proxy to the hub, for example the apps' web origin |
 
 Behind a proxy (an external rewrite of `/mcp` and `/.well-known/oauth-protected-resource/*` on the apps' web origin),
 the hub sees its own host in `Host` and the client's in `X-Forwarded-Host`. When that forwarded host is one of

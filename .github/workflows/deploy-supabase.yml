@@ -105,7 +105,7 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: |
           if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
-            echo "::error::the SUPABASE_ACCESS_TOKEN secret is empty: set the app's repository secret"
+            echo "::error::the SUPABASE_ACCESS_TOKEN secret is empty: set it in the app's repository, or in the Environment named by the environment input"
             exit 1
           fi
 

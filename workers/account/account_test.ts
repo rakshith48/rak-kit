@@ -68,6 +68,7 @@ Deno.test("assets, redirects, methods and unknown paths", async () => {
   assertEquals(get("/elsewhere").status, 404);
   assertEquals(get("/accounts").status, 404);
   assertEquals(get("/account/nope").status, 302);
+  assertEquals(get("/account/assets/missing.js").status, 404);
   const head = get("/account", "HEAD");
   assertEquals(head.status, 200);
   assertEquals(head.body, null);

@@ -5,13 +5,13 @@ MINOR may: every breaking MINOR has a **Breaking** entry with the exact migratio
 
 ## 0.8.0 (2026-11-30)
 
-Tempo's own sign-in is retired, and Sign in with Apple is off for Rak's apps (Rak: "No no, do everything then and
-there. No waiting and stuff"; "These are just personal apps and should be allowed to sign in just by me and my
-partner. So don't need apple sign in and stuff.").
+Tempo's own sign-in is retired at once rather than after an overlap, and Sign in with Apple is off for Rak's apps,
+which only invited people use.
 
 ### Breaking
 - `workers/account`: the `REALMS` var and the `/account/<realm>/oauth/consent` pages are gone; the identity project is
-  the only realm. Any other path under `/account` now answers 302 to `/account` instead of 404. Migration: deploy
+  the only realm. Any other path under `/account` now answers 302 to `/account` instead of 404, except a missing
+  file under `/account/assets/`, which stays a 404. Migration: deploy
   without `REALMS` (a deployed Worker that still has it ignores it).
 
 ### Changed

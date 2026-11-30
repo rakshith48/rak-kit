@@ -73,6 +73,7 @@ export function createHandler() {
     if (rest === "/oauth/consent") return page("consent", config.identity);
     if (rest === "/assets/account.js") return asset("text/javascript; charset=utf-8", SCRIPT);
     if (rest === "/assets/account.css") return asset("text/css; charset=utf-8", STYLE);
+    if (rest.startsWith("/assets/")) return text(404, "Not found");
     return new Response(null, { status: 302, headers: { Location: BASE, "Cache-Control": "no-store" } });
   };
 }

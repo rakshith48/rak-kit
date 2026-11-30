@@ -8,7 +8,7 @@ apps; the Worker's own workers.dev URL serves the same pages.
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/account`                         | Sign in with an emailed code (or the email's link), then see your apps and the AI apps you've connected, with **Disconnect**                         |
 | `/account/oauth/consent`           | The identity project's OAuth consent page (set its authorization path to this). One consent covers every app in `APPS`; it never approves on its own |
-| `/account/<anything else>`         | 302 to `/account`, so a retired page (such as Tempo's own consent page, until 2026-11-30) lands on the account page                                  |
+| `/account/<anything else>`         | 302 to `/account`, so a retired page (such as Tempo's own consent page, until 2026-11-30) lands on the account page; a missing file under `/account/assets/` is a 404 |
 | `/account/assets/account.{js,css}` | The one script and stylesheet                                                                                                                        |
 
 - **Security.** One HTML shell, one script and one stylesheet, under a CSP with no inline script or style, `connect-src`

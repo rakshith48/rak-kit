@@ -34,7 +34,11 @@ const refused = (p: Promise<unknown>, reason: string, transient = false) =>
 
 Deno.test("asks the issuer with the caller's own token and the publishable key, then trusts the answer for a minute", async () => {
   let status = 200;
-  const { check, asked, tick } = setup(() => new Response("{}", { status }));
+  const { check, asked, tick } = setup(() =>
+    status === 200
+      ? new Response("{}", { status })
+      : Response.json({ code: status, error_code: "session_not_found" }, { status })
+  );
   await check("tok", claims());
   assertEquals(asked.length, 1);
   assertEquals(asked[0].url, ISS + "/user");
@@ -50,11 +54,25 @@ Deno.test("asks the issuer with the caller's own token and the publishable key, 
   assertEquals(asked.length, 2, "an ended session is cached too");
 });
 
-Deno.test("a session ended at the issuer (401 or 403) is refused; a failure to ask is transient", async () => {
-  await refused(setup(() => new Response("", { status: 401 })).check("t", claims()), "session has ended");
-  await refused(setup(() => new Response("", { status: 403 })).check("t", claims()), "session has ended");
+Deno.test("a session ended at the issuer (401 or 403 from Auth) is refused; a failure to ask is transient", async () => {
+  const auth = (status: number, error_code: string) => () => Response.json({ code: status, error_code }, { status });
+  await refused(setup(auth(403, "session_not_found")).check("t", claims()), "session has ended");
+  await refused(setup(auth(401, "bad_jwt")).check("t", claims()), "session has ended");
+  await refused(setup(auth(403, "user_not_found")).check("t", claims()), "session has ended");
+  await refused(setup(() => new Response("", { status: 401 })).check("t", claims()), "couldn't be checked", true);
   await refused(setup(() => new Response("", { status: 500 })).check("t", claims()), "couldn't be checked", true);
   await refused(setup(() => Promise.reject(new TypeError("down"))).check("t", claims()), "couldn't be checked", true);
+});
+
+Deno.test("a wrong or rotated apikey is the gateway's 401, not an ended session: transient and never cached", async () => {
+  let calls = 0;
+  const { check } = setup(() => {
+    calls++;
+    return Response.json({ message: "Invalid API key", hint: "Double check your API key." }, { status: 401 });
+  });
+  await refused(check("t", claims()), "refused the API key", true);
+  await refused(check("t", claims()), "refused the API key", true);
+  assertEquals(calls, 2);
 });
 
 Deno.test("sessions are cached apart, and a token without a session id is asked about every time", async () => {

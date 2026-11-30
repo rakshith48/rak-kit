@@ -1,8 +1,6 @@
 // Deploy-time configuration for rak-account. Nothing here is committed with real values: this repo
 // is public, so refs, keys and app names arrive as Worker vars (wrangler.toml lists them).
 
-import { AI_CLIENT_HOSTS } from "../../../deno/mcp/http.ts";
-
 export interface Env {
   /** The identity project's URL, https://<ref>.supabase.co. */
   IDENTITY_URL?: string;
@@ -16,7 +14,7 @@ export interface Env {
    *  person to link an account they hold with an outside service first (the link API in README.md). */
   LINKS?: string;
   /** Optional, comma-separated: the https hosts (each with its subdomains) an AI app's consent may return to.
-   *  Defaults to the AI clients the MCP scaffold knows (AI_CLIENT_HOSTS). */
+   *  Exact hosts, no subdomains. Defaults to RETURN_HOSTS_DEFAULT. */
   RETURN_HOSTS?: string;
   /** Optional, comma-separated: custom app schemes (a desktop app's own, such as `cursor`) a consent may return to.
    *  None by default. http on localhost is always allowed, for desktop apps. */
@@ -118,6 +116,15 @@ export function parseLinks(raw: string | undefined): Link[] {
   });
 }
 
+/** The hosts known AI apps' OAuth callbacks return to. */
+export const RETURN_HOSTS_DEFAULT: readonly string[] = [
+  "claude.ai",
+  "claude.com",
+  "chatgpt.com",
+  "capy.ai",
+  "agent.meta.ai",
+];
+
 const HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 const SCHEME = /^[a-z][a-z0-9+.-]{1,30}$/;
 const NOT_APP_SCHEMES = new Set([
@@ -135,7 +142,7 @@ const NOT_APP_SCHEMES = new Set([
 const list = (raw: string | undefined) => (raw ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 
 export function parseReturns(hosts: string | undefined, schemes: string | undefined): Returns {
-  const h = hosts?.trim() ? list(hosts) : [...AI_CLIENT_HOSTS];
+  const h = hosts?.trim() ? list(hosts) : [...RETURN_HOSTS_DEFAULT];
   for (const host of h) if (!HOST.test(host)) throw new Error("RETURN_HOSTS must be host names: " + host);
   const s = list(schemes);
   for (const scheme of s) {

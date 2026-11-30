@@ -205,7 +205,8 @@ type Answer = (url: string, method: string, body: unknown) => Response | undefin
 async function runPage(
   path: string,
   answer: Answer,
-  opts: { env?: Record<string, string>; signedIn?: boolean; hash?: string; pending?: boolean } = {},
+  opts: { env?: Record<string, string>; signedIn?: boolean; hash?: string; pending?: boolean; pendingFor?: string } =
+    {},
 ) {
   const html = await handle(new Request("https://apps.example.com" + path), opts.env ?? env).text();
   const { document, window } = parseHTML(html) as unknown as Dom;
@@ -229,8 +230,11 @@ async function runPage(
       }),
     );
   }
-  if (opts.pending) localStorage.setItem("account.pending.identity", String(Date.now()));
   const url = new URL("https://apps.example.com" + path + (opts.hash ?? ""));
+  if (opts.pending) {
+    const asked = url.pathname.endsWith("/consent") ? String(url.searchParams.get("authorization_id")) : "";
+    localStorage.setItem("account.pending.identity", JSON.stringify({ at: Date.now(), for: opts.pendingFor ?? asked }));
+  }
   const calls: Call[] = [];
   const assigned: string[] = [];
   const location = {
@@ -329,10 +333,11 @@ Deno.test("consent: an already-decided request is followed only back to an allow
 });
 
 Deno.test("consent: deploy-time RETURN_HOSTS and RETURN_SCHEMES decide the list", async () => {
-  const custom = { ...env, RETURN_HOSTS: "meta.ai", RETURN_SCHEMES: "cursor" };
+  const custom = { ...env, RETURN_HOSTS: "agent.example.com", RETURN_SCHEMES: "cursor" };
   for (
     const [redirect, step] of [
-      ["https://agent.meta.ai/cb", "step-consent"],
+      ["https://agent.example.com/cb", "step-consent"],
+      ["https://other.agent.example.com/cb", "step-problem"],
       ["cursor://anysphere.cursor-mcp/oauth", "step-consent"],
       ["https://claude.ai/cb", "step-problem"],
     ]
@@ -353,6 +358,22 @@ Deno.test("consent: a sign-in link this browser didn't ask for drops the request
   assertEquals(page.calls, [], "neither the session nor the request is used");
   const home = await runPage("/account", () => undefined, { signedIn: false, hash: "#access_token=planted" });
   assertEquals(home.step(), "step-email", "the home page still just asks for a code");
+});
+
+Deno.test("consent: a sign-in link is adopted only for the request it was asked on", async () => {
+  const other = await runPage(
+    "/account/oauth/consent?authorization_id=abc",
+    consentFor("https://claude.ai/cb"),
+    { signedIn: false, hash: "#access_token=planted&expires_in=3600", pending: true, pendingFor: "another" },
+  );
+  assertEquals(other.step(), "step-problem");
+  assertEquals(other.calls, [], "a link asked for elsewhere on this origin doesn't carry a request through");
+  const same = await runPage(
+    "/account/oauth/consent?authorization_id=abc",
+    consentFor("https://claude.ai/cb"),
+    { signedIn: false, hash: "#access_token=tok&expires_in=3600", pending: true },
+  );
+  assertEquals(same.step(), "step-consent");
 });
 
 const LEDGER = "https://ledger.example.com";
@@ -376,7 +397,7 @@ Deno.test("consent: a linked outside account is named in plain words, and said t
   assertEquals(page.step(), "step-consent");
   const item = page.$("linked-data").textContent!;
   assertMatch(item, /Use your Ledger account: your bank transactions and balances/);
-  assertMatch(item, /It starts off\./);
+  assertMatch(item, /It starts off for an app you connect now\./);
   const none = await runPage(
     "/account/oauth/consent?authorization_id=abc",
     consentFor("https://claude.ai/cb", linked(false)),
@@ -444,7 +465,7 @@ Deno.test("return addresses: the page's own rules", () => {
   const { returnAllowed, returnLabel } = new Function(HELPERS + "\nreturn { returnAllowed, returnLabel };")();
   const hosts = ["claude.ai", "capy.ai"];
   for (
-    const ok of ["https://claude.ai/cb", "https://app.capy.ai/x", "http://localhost:3000/cb", "http://127.0.0.1/cb"]
+    const ok of ["https://claude.ai/cb", "https://capy.ai/x", "http://localhost:3000/cb", "http://127.0.0.1/cb"]
   ) {
     assert(returnAllowed(ok, hosts, []), ok);
   }
@@ -452,6 +473,8 @@ Deno.test("return addresses: the page's own rules", () => {
     const bad of [
       "https://claude.ai.example/cb",
       "https://evilclaude.ai/cb",
+      "https://app.capy.ai/x",
+      "https://claude.ai./cb",
       "https://user" + "\u0040claude.ai/cb",
       "http://claude.ai/cb",
       "javascript:alert(1)",
@@ -467,6 +490,7 @@ Deno.test("return addresses: the page's own rules", () => {
 
 Deno.test("RETURN_HOSTS defaults to the known AI clients; both lists are checked", () => {
   assert(parseConfig(env).returns.hosts.includes("claude.ai"));
+  assert(parseConfig(env).returns.hosts.includes("agent.meta.ai"));
   assertEquals(parseConfig(env).returns.schemes, []);
   assertEquals(parseConfig({ ...env, RETURN_HOSTS: " Meta.AI , claude.ai" }).returns.hosts, ["meta.ai", "claude.ai"]);
   for (

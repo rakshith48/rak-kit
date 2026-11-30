@@ -39,7 +39,11 @@ async function token(claims: Record<string, unknown> = {}) {
 function sessionAnswer(init: RequestInit | undefined, ended: Set<string>): Promise<Response> {
   const auth = new Headers(init?.headers).get("Authorization") ?? "";
   const sid = JSON.parse(atob(auth.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).session_id;
-  return Promise.resolve(new Response("{}", { status: ended.has(sid) ? 403 : 200 }));
+  return Promise.resolve(
+    ended.has(sid)
+      ? Response.json({ code: 403, error_code: "session_not_found" }, { status: 403 })
+      : new Response("{}", { status: 200 }),
+  );
 }
 
 type Upstream = (body: { id: number; method: string; params: Record<string, unknown> }, headers: Headers) => Response;

@@ -111,14 +111,14 @@ h1.host { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font
 
 /** The page's pure decisions, in the browser's own JavaScript (tests run this exact text). */
 export const HELPERS = String.raw`
-// Whether a consent may send the browser back to this address: https on an allowed host or its
-// subdomains, http on this computer (a desktop app's loopback), or an allowed app scheme. Nothing
-// else, so an app someone registered with their own return address never gets an Allow button.
+// Whether a consent may send the browser back to this address: https on exactly one of the allowed
+// hosts, http on this computer (a desktop app's loopback), or an allowed app scheme. Nothing else
+// gets an Allow button.
 function returnAllowed(uri, hosts, schemes) {
   let u;
   try { u = new URL(uri); } catch { return false; }
   if (u.username || u.password) return false;
-  if (u.protocol === "https:") return hosts.some((h) => u.hostname === h || u.hostname.endsWith("." + h));
+  if (u.protocol === "https:") return hosts.indexOf(u.hostname) !== -1;
   if (u.protocol === "http:") return u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
   return schemes.indexOf(u.protocol.slice(0, -1)) !== -1;
 }
@@ -228,17 +228,21 @@ function keep(token, expiresAt, email) {
 function forget() {
   sessionStorage.removeItem(KEY);
 }
-// A link signs in only the browser that asked for it: the request leaves a marker (shared across
-// this origin's tabs, because the email's link opens a new one), and a session arriving in the
-// fragment without one is ignored rather than adopted.
+// A link signs in only the browser that asked for it, for the request it asked on: the request
+// leaves a marker naming the connection request on screen, if any (shared across this origin's
+// tabs, because the email's link opens a new one), and a session arriving in the fragment without
+// a matching one is ignored rather than adopted.
 const PENDING = "account.pending." + cfg.realm;
+const ASKED_FOR = MODE === "consent" ? String(authorizationId) : "";
 function expectLink() {
-  localStorage.setItem(PENDING, String(Date.now()));
+  localStorage.setItem(PENDING, JSON.stringify({ at: Date.now(), for: ASKED_FOR }));
 }
 function linkExpected() {
-  const at = Number(localStorage.getItem(PENDING));
+  let marker = null;
+  try { marker = JSON.parse(localStorage.getItem(PENDING) || "null"); } catch { marker = null; }
   localStorage.removeItem(PENDING);
-  return at > 0 && Date.now() - at < 3600 * 1000;
+  if (!marker || typeof marker.at !== "number" || marker.for !== ASKED_FOR) return false;
+  return marker.at > 0 && Date.now() - marker.at < 3600 * 1000;
 }
 
 async function signedIn() {
@@ -296,23 +300,21 @@ function refuseReturn(uri) {
 async function showLinkedData(s) {
   const list = $("linked-data");
   list.replaceChildren();
-  for (const link of LINKS) {
-    let linked = true;
-    try {
-      linked = !!(await linkApi(link, "")).linked;
-    } catch {
-      linked = true;
-    }
-    if (!linked) continue;
+  const states = await Promise.all(
+    LINKS.map((link) => linkApi(link, "", { timeout: 5000 }).then((d) => !!d.linked, () => true)),
+  );
+  LINKS.forEach((link, i) => {
+    if (!states[i]) return;
     const li = document.createElement("li");
     li.dataset.testid = "account.linkedData." + link.prefix;
     li.textContent = "Use your " + link.name + " account" + (link.data ? ": " + link.data : "");
     const sub = document.createElement("p");
     sub.className = "sub";
-    sub.textContent = "Only once you switch on “Can use " + link.name + "” for this app on your account page. It starts off.";
+    sub.textContent = "Only once you switch on “Can use " + link.name + "” for this app on your account page. " +
+      "It starts off for an app you connect now.";
     li.append(sub);
     list.append(li);
-  }
+  });
 }
 
 async function decide(approve) {
@@ -384,7 +386,7 @@ async function linkApi(link, path, opts) {
       method: o.method || "GET",
       headers: { Authorization: "Bearer " + s.access_token, "Content-Type": "application/json" },
       body: o.body ? JSON.stringify(o.body) : undefined,
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(o.timeout || 15000),
     });
   } catch {
     throw new Error(link.name + " didn't answer");
@@ -721,8 +723,8 @@ async function fromLink() {
   }
   if (!linkExpected()) {
     if (MODE === "consent") {
-      // A link nobody asked for here, landing on a connection request, is how a stranger would
-      // walk someone to their own app's Allow button: drop the request, not just the session.
+      // A connection request only goes on with a sign-in this browser asked for: drop the
+      // request, not just the session.
       problem(
         "This sign-in link wasn't asked for in this browser, so the connection request that came with it has been " +
           "dropped. If you were connecting an AI app, start again from that app.",

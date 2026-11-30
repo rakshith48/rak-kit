@@ -2,7 +2,9 @@
 // was issued; when a person disconnects an AI app (or signs out), Supabase Auth ends the session at
 // once but its access tokens keep verifying until they expire, up to an hour. A backend that must
 // stop serving them sooner asks the issuer: GET <issuer>/user with the token answers 200 while the
-// session lives and 401/403 once it has ended. The answer is cached per session for a short time
+// session lives, and once it has ended Auth itself answers 401/403 with an `error_code` (such as
+// `session_not_found`). A 401/403 without one comes from the gateway in front of Auth (a wrong or
+// rotated apikey) and says nothing about the session, so it is a transient failure, never a refusal. The answer is cached per session for a short time
 // (60 seconds by default), so a disconnected app is refused within that time.
 
 import { type Claims, TokenError } from "./token.ts";
@@ -45,6 +47,7 @@ export function createSessionCheck(options: SessionCheckOptions): CheckSession {
       throw new TokenError("the session has ended");
     }
     let status: number;
+    let ended = false;
     try {
       const response = await fetcher(issuer + "/user", {
         headers: { apikey: options.apiKey, Authorization: "Bearer " + token, Accept: "application/json" },
@@ -52,12 +55,24 @@ export function createSessionCheck(options: SessionCheckOptions): CheckSession {
         signal: AbortSignal.timeout(options.timeoutMs ?? 5000),
       });
       status = response.status;
-      await response.body?.cancel();
+      if (status === 401 || status === 403) {
+        const body = await response.json().catch(() => null);
+        ended = typeof body?.error_code === "string" && body.error_code !== "";
+      } else {
+        await response.body?.cancel();
+      }
     } catch {
       throw new TokenError("the session couldn't be checked", true);
     }
     const alive = status === 200;
-    if (!alive && status !== 401 && status !== 403) throw new TokenError("the session couldn't be checked", true);
+    if (!alive && !ended) {
+      throw new TokenError(
+        status === 401 || status === 403
+          ? "the session couldn't be checked (the issuer refused the API key)"
+          : "the session couldn't be checked",
+        true,
+      );
+    }
     if (key) {
       if (answers.size >= MAX_ENTRIES) {
         for (const [k, v] of answers) if (v.until <= t) answers.delete(k);

@@ -19,13 +19,12 @@ apps; the Worker's own workers.dev URL serves the same pages.
 - **Who can sign in.** The code request sends `create_user: false`, so only people the project already has get a code. A
   session arriving in the URL fragment (the email's link) is adopted only by a browser that asked for a code on this
   origin within the hour (a `localStorage` marker), so a link someone else sends you can't sign you in as them.
-- **Which AI apps can be connected.** Client registration on the identity project is open (AI apps register themselves),
-  so anyone can make a request that lands on this page under any name. The page therefore judges a request by where it
-  returns, never by the app's name: Allow is shown only when the return address is https on one of `RETURN_HOSTS` (or a
-  subdomain), http on this computer (`localhost`, `127.0.0.1`, `[::1]`: desktop apps), or a custom scheme in
-  `RETURN_SCHEMES`. Anything else gets a step saying the app isn't one this page connects, and the consent API is never
-  called. The return address is checked again before a decision is sent and on the address the decision returns. The
-  consent step's headline is that address, and the app's self-chosen name is shown as just that.
+- **Which AI apps can be connected.** A request is judged by where it returns, never by the app's name: Allow is shown
+  only when the return address is https on exactly one of `RETURN_HOSTS`, http on this computer (`localhost`,
+  `127.0.0.1`, `[::1]`: desktop apps), or a custom scheme in `RETURN_SCHEMES`. Anything else gets a step saying the app
+  isn't one this page connects, and the consent API is never called. The return address is checked again before a
+  decision is sent and on the address the decision returns. The consent step's headline is that address, and the app's
+  self-chosen name is shown as just that.
 - **What a consent grants**, in plain words: reading everything the person can see in the `APPS`, adding and changing
   things there, and, for each `LINKS` account the person has linked, its `data` once they switch it on for that app.
 - **A sign-in link nobody asked for** that lands on the consent page drops the connection request with it (the person is
@@ -61,7 +60,10 @@ OAuth-client tokens (a `client_id` claim) so an AI app can't link, unlink or swi
 outside accounts, and answer CORS for this page's origins only. It serves its tools only to AI apps the person has
 switched on: each connected app on the home page has a **Can use …** switch per linked account, a new app starts with it
 off, and **Disconnect** switches it off first. The consent page reads `GET /link` to name a linked account among what a
-consent grants.
+consent grants. Both pages take a backend at its word: one that doesn't implement `/link/clients` shows "couldn't check"
+on the switch, and the page can't stop it serving an app. Likewise the home page's "stops the app within a minute" holds
+where the token's session is checked (the hub, and any backend using `deno/mcp/session.ts`); a backend that only
+verifies the signature serves a disconnected app's token until it expires, up to an hour.
 
 ## Configuration
 
@@ -74,7 +76,7 @@ Deploy-time vars, never committed (this repo is public):
 | `BRAND`             | the name at the top of every page                                                                                                                                        |
 | `APPS`              | `[{"prefix":"…","name":"…","home":"/<path>"}, …]` (`home` optional: a path or an https URL)                                                                              |
 | `LINKS`             | optional: `[{"prefix":"…","name":"…","url":"https://<backend origin>","data":"…"}, …]` (see above; `data` is optional plain words for what an AI app reaches through it) |
-| `RETURN_HOSTS`      | optional, comma-separated https hosts an AI app's consent may return to (subdomains included); defaults to `AI_CLIENT_HOSTS` in `deno/mcp/http.ts`                       |
+| `RETURN_HOSTS`      | optional, comma-separated exact https hosts an AI app's consent may return to (no subdomains); defaults to `RETURN_HOSTS_DEFAULT` in `src/config.ts`                     |
 | `RETURN_SCHEMES`    | optional, comma-separated custom app schemes a consent may return to; none by default                                                                                    |
 
 ```sh

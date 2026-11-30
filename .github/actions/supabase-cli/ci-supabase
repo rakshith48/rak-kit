@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# CI only: run a Supabase CLI command that pulls the local stack's images, trying each registry
+# that mirrors them. The CLI's default, public.ecr.aws, refuses anonymous pulls past a monthly data
+# allowance ("error from registry: Data limit exceeded"). GitHub's own registry comes first because
+# pulls from Actions runners don't count against any allowance; Docker Hub is the last resort.
+#   ci-supabase start -x studio,…     ci-supabase db start
+# Only an image pull failure moves on to the next registry; anything else (a migration that
+# doesn't apply) fails at once, since that is what the job is there to catch.
+set -uo pipefail
+out=$(mktemp)
+for registry in ghcr.io public.ecr.aws docker.io; do
+  echo "ci-supabase: supabase $* (images from $registry)"
+  if SUPABASE_INTERNAL_IMAGE_REGISTRY=$registry supabase "$@" 2>&1 | tee "$out"; then exit 0; fi
+  if ! grep -qiE 'failed to pull|error from registry|toomanyrequests|rate limit|manifest unknown|pull access denied' "$out"; then
+    echo "::error::supabase $* failed, and not while pulling an image"
+    exit 1
+  fi
+  supabase stop --no-backup >/dev/null 2>&1 || true
+done
+echo "::error::supabase $* could not pull its images from any registry"
+exit 1

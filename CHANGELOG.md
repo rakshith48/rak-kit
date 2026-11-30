@@ -3,6 +3,21 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.7.0 (2026-11-30)
+
+### Added
+- Shared CI for the apps' GitHub Actions (README, "Shared CI"). Composite actions, which run as steps in an app's own
+  jobs and so add no billed jobs: `changed-paths` (which areas a PR or push touches, as JSON for a job's outputs),
+  `append-only` (a shared log file may gain lines but never lose or rewrite one, unless a commit says a marker),
+  `deno-check` (edge functions: fmt, lint, check, test, and the kit-sync check of vendored modules),
+  `supabase-cli` (the CLI pinned to 2.116.0 through a commit-pinned setup-cli, and `ci-supabase`, which pulls the
+  local stack from ghcr.io, then ECR, then Docker Hub) and `apt-install` (retries, then the Azure Ubuntu mirror). One
+  reusable workflow, `deploy-supabase.yml`: migrations (optional), functions, an optional MCP discovery check, and a
+  dry run that changes nothing. Taken from Tempo's and GRak Reader's own workflows, behaviour unchanged.
+- CI lints the workflows and actions with actionlint and smoke-runs `changed-paths` and `supabase-cli`.
+
+Nothing in the Swift products changed: an app on 0.6.5 needs no bump.
+
 ## 0.6.5 (2026-11-29)
 
 ### Fixed

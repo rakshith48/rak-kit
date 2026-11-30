@@ -1,0 +1,67 @@
+name: Deno check
+description: >-
+  An app's Supabase edge functions: deno fmt --check, lint, type-check and test, after an
+  optional check that the vendored rak-kit modules match their VERSION commit. Installs Deno, so
+  later steps in the job can use it too.
+inputs:
+  working-directory:
+    description: Where the functions live (deno.json, deno.lock).
+    required: false
+    default: supabase/functions
+  check:
+    description: >-
+      What to type-check: shell globs expanded by bash (no globstar, so "**/*.ts" is every .ts one
+      folder deep) relative to working-directory.
+    required: false
+    default: "**/*.ts"
+  test-args:
+    description: Extra arguments for deno test, for example "--allow-env".
+    required: false
+    default: ""
+  kit-dir:
+    description: >-
+      The vendored copy of rak-kit's Deno modules (scripts/kit-sync.sh), relative to the repo
+      root, for example supabase/functions/_kit. Empty skips the check.
+    required: false
+    default: ""
+  deno-version:
+    description: Deno version for denoland/setup-deno.
+    required: false
+    default: v2.x
+runs:
+  using: composite
+  steps:
+    - uses: denoland/setup-deno@v2
+      with:
+        deno-version: ${{ inputs.deno-version }}
+    - name: Vendored rak-kit modules match their tag
+      if: inputs.kit-dir != ''
+      shell: bash
+      env:
+        KIT_DIR: ${{ inputs.kit-dir }}
+      run: |
+        read -r _ commit < "$KIT_DIR/VERSION"
+        [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$KIT_DIR/VERSION has no commit"; exit 1; }
+        curl -fsSL -o "$RUNNER_TEMP/kit-sync.sh" \
+          "https://raw.githubusercontent.com/rakshith48/rak-kit/$commit/scripts/kit-sync.sh"
+        bash "$RUNNER_TEMP/kit-sync.sh" --check "$KIT_DIR"
+    - name: Format
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: deno fmt --check
+    - name: Lint
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: deno lint
+    - name: Type-check
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        CHECK: ${{ inputs.check }}
+      run: deno check $CHECK
+    - name: Unit tests
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        TEST_ARGS: ${{ inputs.test-args }}
+      run: deno test $TEST_ARGS

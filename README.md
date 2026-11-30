@@ -1,7 +1,6 @@
 # rak-kit
 
-Shared building blocks for Rak's apps: sign-in first, later the MCP scaffold, server scripts
-and reusable workflows. One repository, one version line: every tag `v0.MINOR.PATCH` covers
+Shared building blocks for Rak's apps: sign-in, the MCP scaffold, server scripts and shared CI. One repository, one version line: every tag `v0.MINOR.PATCH` covers
 every product. Public on purpose; nothing in it is secret, and apps keep their own keys.
 
 | Product | What it is | Platforms |
@@ -136,6 +135,86 @@ End-to-end tests read a real emailed code through a `TestInbox`: `FileTestInbox(
 process writes the code to a file) or `AgentMailTestInbox(inboxId:apiKey:)` with the key from the
 environment. Password sign-in for seeded test accounts is `@_spi(Testing)`.
 
+## Shared CI (GitHub Actions)
+
+Composite actions run as steps inside an app's own jobs, so they add no jobs and no billed
+minutes (a private repo bills every job rounded up to the minute). One reusable workflow does the
+deploy. The repo is public, so a private app repo can call both with nothing to configure. Pin a
+full commit, with its tag as a comment, and bump it in one PR per app:
+
+```yaml
+- uses: rakshith48/rak-kit/.github/actions/deno-check@<commit> # v0.7.0
+```
+
+| Action or workflow | What it does | Inputs (default) |
+|---|---|---|
+| `.github/actions/changed-paths` | Which areas a PR or push touches, as JSON for a `changes` job's outputs: `fromJSON(steps.<id>.outputs.areas).<name>`. A PR compares the merge commit with the base, a push the pushed range; `workflow_dispatch` or an unreadable range is every area. Needs `fetch-depth: 0`. | `areas` (one `name: regex` per line), `always` (a regex that turns on every area, usually the workflow file) |
+| `.github/actions/append-only` | Fails when a change removes or rewrites a line of a shared log file. Adding lines anywhere is fine. Needs `fetch-depth: 0`. | `files`, `marker` (commit-message text that allows a deliberate edit; empty allows none) |
+| `.github/actions/deno-check` | Installs Deno, then `deno fmt --check`, `lint`, `check` and `test` in the functions folder, after an optional kit-sync check of the vendored modules | `working-directory` (`supabase/functions`), `check` (`**/*.ts`, bash globs without globstar), `test-args` (empty), `kit-dir` (empty skips), `deno-version` (`v2.x`) |
+| `.github/actions/supabase-cli` | The Supabase CLI at a pinned version through a commit-pinned `supabase/setup-cli`, plus `ci-supabase` on PATH: `ci-supabase db start` or `ci-supabase start -x …` pull the local stack from ghcr.io, then ECR, then Docker Hub | `version` (`2.116.0`) |
+| `.github/actions/apt-install` | `apt-get install` with retries and the Azure Ubuntu mirror as a fallback; root containers and the runner alike | `packages` |
+| `.github/workflows/deploy-supabase.yml` (`workflow_call`) | Deploys from `main`: pending migrations (`db push --include-all`), the functions, `functions list`, then an optional MCP discovery check (unauthenticated `initialize` gets the 401 naming its protected-resource metadata). `dry-run` checks the token and prints every command without changing anything. | `project-ref` (required), `migrations` (true), `functions` (empty: every `supabase/functions/<name>/index.ts` not starting with `_`), `no-verify-jwt` (names; empty when `config.toml` sets `verify_jwt`), `mcp-function` (empty skips), `ref` (`main`), `cli-version` (`2.116.0`), `dry-run` (false). Secret: `SUPABASE_ACCESS_TOKEN` (required) |
+
+An app's CI, path-gated so a change only pays for the jobs it can affect:
+
+```yaml
+jobs:
+  changes:
+    name: Changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      functions: DOLLAR{{ fromJSON(steps.paths.outputs.areas).functions }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: paths
+        uses: rakshith48/rak-kit/.github/actions/changed-paths@<commit> # v0.7.0
+        with:
+          areas: |
+            functions: ^supabase/
+          always: ^\.github/workflows/ci\.yml$
+      - uses: rakshith48/rak-kit/.github/actions/append-only@<commit> # v0.7.0
+        with:
+          files: docs/decisions.md
+          marker: "[decisions-edit]"
+  functions:
+    needs: changes
+    if: needs.changes.outputs.functions == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rakshith48/rak-kit/.github/actions/deno-check@<commit> # v0.7.0
+```
+
+And its deploy, one job, on the merged PR and by hand:
+
+```yaml
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+    paths: ["supabase/functions/**", "supabase/migrations/**", "supabase/config.toml", ".github/workflows/deploy-functions.yml"]
+  workflow_dispatch:
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  deploy:
+    if: github.repository == 'owner/app' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true)
+    uses: rakshith48/rak-kit/.github/workflows/deploy-supabase.yml@<commit> # v0.7.0
+    with:
+      project-ref: <ref>
+      mcp-function: mcp
+    secrets:
+      SUPABASE_ACCESS_TOKEN: DOLLAR{{ secrets.SUPABASE_ACCESS_TOKEN }}
+```
+
+Rak-kit's own CI lints these files with actionlint and runs `changed-paths` and `supabase-cli`
+from the checkout on every PR.
+
 ## What stays in each app
 
 Copy and branding, what happens after sign-in, the sign-out policy (for example clearing local
@@ -151,7 +230,8 @@ Examples/Sample/        a stand-in adopter; CI builds it for iOS and watchOS
 server/                 auth config script, email templates, allowlist script (coming)
 deno/                   MCP scaffold: token verifier, HTTP helpers (kit-sync vendors it)
 workers/mcp/            rak-mcp, the one MCP server in front of every app's MCP function
-.github/workflows/      CI (reusable workflows later)
+.github/workflows/      CI, and deploy-supabase.yml (reusable)
+.github/actions/        composite actions for apps' CI (Shared CI above)
 ```
 
 ## Development

@@ -1,0 +1,185 @@
+# Reusable: deploy an app's Supabase backend from its main branch. Pending migrations first
+# (optional), then its edge functions, then an optional check that the MCP function answers an
+# unauthenticated initialize with the 401 MCP clients need. An app calls it from a workflow that
+# runs when a PR touching its backend merges (pull_request closed, so a "[ci skip]" squash subject
+# can't suppress it) and by hand:
+#
+#   jobs:
+#     deploy:
+#       if: github.repository == 'owner/app' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true)
+#       uses: rakshith48/rak-kit/.github/workflows/deploy-supabase.yml@<commit> # vX.Y.Z
+#       with:
+#         project-ref: <ref>
+#       secrets:
+#         SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+#
+# The caller keeps the trigger, its path filter and a workflow-level concurrency group with
+# cancel-in-progress false: one deploy at a time, never cancelled mid-deploy.
+name: Deploy Supabase backend
+
+on:
+  workflow_call:
+    inputs:
+      project-ref:
+        description: The Supabase project ref.
+        required: true
+        type: string
+      migrations:
+        description: >-
+          Apply pending migrations first (supabase db push --include-all). False when something
+          else applies them, such as Supabase's GitHub integration.
+        required: false
+        type: boolean
+        default: true
+      functions:
+        description: >-
+          Functions to deploy, space-separated. Empty deploys every supabase/functions/<name>/index.ts
+          whose name doesn't start with "_". Unknown names are skipped with a warning.
+        required: false
+        type: string
+        default: ""
+      no-verify-jwt:
+        description: >-
+          Functions to deploy with --no-verify-jwt, space-separated. Leave empty when
+          supabase/config.toml sets verify_jwt per function.
+        required: false
+        type: string
+        default: ""
+      mcp-function:
+        description: >-
+          An MCP function to check after the deploy: an unauthenticated initialize must get a 401
+          naming its protected-resource metadata, and that metadata must name the function. Empty
+          skips the check.
+        required: false
+        type: string
+        default: ""
+      ref:
+        description: What to deploy. The merged state is what belongs in production.
+        required: false
+        type: string
+        default: main
+      cli-version:
+        description: Supabase CLI version.
+        required: false
+        type: string
+        default: "2.116.0"
+      dry-run:
+        description: >-
+          Check the token and print every command the deploy would run, then stop: lists the
+          project's functions (and migrations) and changes nothing.
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      SUPABASE_ACCESS_TOKEN:
+        description: >-
+          A Supabase access token that can deploy to the project. No database password: the CLI
+          creates a temporary login role through the Management API.
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_PROJECT_REF: ${{ inputs.project-ref }}
+    steps:
+      - name: Guard (secret present)
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
+            echo "::error::the SUPABASE_ACCESS_TOKEN secret is empty: set the app's repository secret"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      # Pinned to a commit (a moved tag could hand the deploy token to someone else's code).
+      - uses: supabase/setup-cli@46f7f98c7f948ad727d22c1e67fab04c223a0520 # v3.0.0
+        with:
+          version: ${{ inputs.cli-version }}
+
+      - name: Pick the functions
+        id: plan
+        env:
+          REQUESTED: ${{ inputs.functions }}
+          NO_VERIFY_JWT: ${{ inputs.no-verify-jwt }}
+        run: |
+          set -euo pipefail
+          all=$(for f in supabase/functions/*/index.ts; do n=${f#supabase/functions/}; n=${n%/index.ts}; [[ $n == _* ]] || echo "$n"; done)
+          set -f
+          deploy=""
+          for n in ${REQUESTED:-$all}; do
+            if [ -f "supabase/functions/$n/index.ts" ]; then deploy="$deploy $n"; else echo "::warning::skipping $n: no supabase/functions/$n/index.ts"; fi
+          done
+          echo "functions=${deploy# }" >> "$GITHUB_OUTPUT"
+          for fn in $deploy; do
+            flag=""; [[ " $NO_VERIFY_JWT " == *" $fn "* ]] && flag=" --no-verify-jwt"
+            echo "plan: supabase functions deploy $fn$flag --project-ref <ref> --use-api"
+          done
+          [ -n "$deploy" ] || echo "plan: no functions"
+
+      - name: Dry run (lists, changes nothing)
+        if: inputs.dry-run
+        env:
+          MIGRATIONS: ${{ inputs.migrations }}
+        run: |
+          set -euo pipefail
+          if [ "$MIGRATIONS" = true ]; then
+            echo "plan: supabase db push --include-all --yes --project-ref <ref>"
+            supabase migration list --project-ref "$SUPABASE_PROJECT_REF"
+          else
+            echo "plan: no migrations (applied elsewhere)"
+          fi
+          supabase functions list --project-ref "$SUPABASE_PROJECT_REF"
+
+      # Applies each repo migration whose version (the filename's timestamp) is not in
+      # supabase_migrations.schema_migrations, in filename order, each in its own transaction.
+      # --include-all because parallel threads merge in a different order from their timestamps.
+      # It refuses to run if the remote history holds a version the repo doesn't (a hand-applied
+      # migration with a wrong stamp): restamp it with supabase migration repair, then re-run.
+      - name: Apply pending migrations
+        if: inputs.migrations && !inputs.dry-run
+        run: supabase db push --include-all --yes --project-ref "$SUPABASE_PROJECT_REF"
+
+      - name: Deploy functions
+        if: steps.plan.outputs.functions != '' && !inputs.dry-run
+        env:
+          FUNCTIONS: ${{ steps.plan.outputs.functions }}
+          NO_VERIFY_JWT: ${{ inputs.no-verify-jwt }}
+        run: |
+          set -euo pipefail
+          for fn in $FUNCTIONS; do
+            flags=()
+            [[ " $NO_VERIFY_JWT " == *" $fn "* ]] && flags+=(--no-verify-jwt)
+            supabase functions deploy "$fn" ${flags[@]+"${flags[@]}"} --project-ref "$SUPABASE_PROJECT_REF" --use-api
+          done
+
+      - name: Show deployed versions
+        if: ${{ !inputs.dry-run }}
+        run: supabase functions list --project-ref "$SUPABASE_PROJECT_REF"
+
+      # MCP clients start with an unauthenticated initialize and need a 401 that points at the
+      # protected-resource metadata. With JWT verification on, the gateway answers 401 itself with
+      # no such header, so this also proves the function deployed with verify_jwt off.
+      - name: MCP answers unauthenticated discovery
+        if: inputs.mcp-function != '' && !inputs.dry-run
+        env:
+          MCP_FUNCTION: ${{ inputs.mcp-function }}
+        run: |
+          set -euo pipefail
+          base="https://$SUPABASE_PROJECT_REF.supabase.co/functions/v1/$MCP_FUNCTION"
+          code=$(curl -s --max-time 30 --retry 3 --retry-all-errors -o /dev/null -D headers.txt -w '%{http_code}' -X POST "$base" \
+            -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"deploy-check","version":"0"}}}')
+          echo "initialize: HTTP $code"
+          grep -i '^www-authenticate:' headers.txt
+          [ "$code" = 401 ]
+          grep -qi "^www-authenticate: Bearer resource_metadata=\"$base/oauth-protected-resource\"" headers.txt
+          curl -sf --max-time 30 --retry 3 --retry-all-errors "$base/oauth-protected-resource" | grep -q "\"resource\":\"$base\""

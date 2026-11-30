@@ -1,0 +1,49 @@
+name: Append-only files
+description: >-
+  Fails when a pull request or push removes or rewrites a line of a shared log file (an app's
+  decisions or assumptions log), because merges kept losing other threads' entries. Adding lines
+  anywhere is fine. A deliberate edit passes when a commit in the change says the marker. Needs a
+  checkout with history (fetch-depth 0). workflow_dispatch and an unreadable range skip the check.
+inputs:
+  files:
+    description: Paths to protect, separated by spaces or newlines.
+    required: true
+  marker:
+    description: Text in a commit message that allows an edit, for example "[decisions-edit]". Empty allows none.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        FILES: ${{ inputs.files }}
+        MARKER: ${{ inputs.marker }}
+        EVENT: ${{ github.event_name }}
+        BEFORE: ${{ github.event.before }}
+      run: |
+        set -f
+        if [ "$EVENT" = pull_request ]; then base=HEAD^1
+        elif [ "$EVENT" = push ]; then base=$BEFORE
+        else echo "append-only: skipped ($EVENT)"; exit 0; fi
+        if ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
+          echo "append-only: skipped (no base commit)"
+          exit 0
+        fi
+        removed=$(git diff -U0 "$base" HEAD -- $FILES | grep '^-' | grep -v '^---' || true)
+        if [ -z "$removed" ]; then
+          echo "append-only: OK ($FILES)"
+          exit 0
+        fi
+        if [ -n "$MARKER" ] && git log --format=%B "$base..HEAD" | grep -qF -- "$MARKER"; then
+          echo "append-only: lines changed, allowed by $MARKER"
+          exit 0
+        fi
+        echo "::error::append-only files lost or rewrote lines: $FILES"
+        echo "$removed"
+        if [ -n "$MARKER" ]; then
+          echo "Restore them, or say $MARKER in a commit message if the edit is deliberate."
+        else
+          echo "Restore them."
+        fi
+        exit 1

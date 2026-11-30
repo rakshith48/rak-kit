@@ -110,14 +110,20 @@ Deno.test("a profile can't clear the site URL, the SMTP host or the redirect all
   }
 });
 
-Deno.test("Apple off with no client IDs sets only the switch; Apple on needs one", () => {
+Deno.test("Apple off with no client IDs clears them; Apple on needs one", () => {
   const off = desiredConfig(
     { ...profile, apple: { enabled: false, clientIds: [] } },
     { senderDomain: "mail.example.test" },
     read,
   );
   assertEquals(off.external_apple_enabled, false);
-  assertEquals("external_apple_client_id" in off || "external_apple_additional_client_ids" in off, false);
+  assertEquals([off.external_apple_client_id, off.external_apple_additional_client_ids], [null, null]);
+  const live = desiredConfig(profile, { senderDomain: "mail.example.test" }, read);
+  assertEquals(
+    patchBody(off, diff(live, off)),
+    { external_apple_enabled: false, external_apple_client_id: null, external_apple_additional_client_ids: null },
+    "turning Apple off sends the switch and both cleared ID fields",
+  );
   assertThrows(() =>
     desiredConfig({ ...profile, apple: { enabled: true, clientIds: [] } }, { senderDomain: "mail.example.test" }, read)
   );
@@ -211,4 +217,11 @@ Deno.test("every committed profile loads, and its emails carry the code and the 
       assertEquals(html.includes("{{ .ConfirmationURL }}"), true, `${entry.name} ${name} has the link`);
     }
   }
+});
+
+Deno.test("email sign-in is on unless the profile turns it off, and --capture reads it back", () => {
+  assertEquals(desiredConfig(profile, { senderDomain: "mail.example.test" }, read).external_email_enabled, true);
+  const dataOnly = desiredConfig({ ...profile, emailSignIn: false }, { senderDomain: "mail.example.test" }, read);
+  assertEquals(dataOnly.external_email_enabled, false);
+  assertEquals(profileFrom("demo", dataOnly, "mail.example.test").profile.emailSignIn, false);
 });

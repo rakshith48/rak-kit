@@ -14,10 +14,15 @@ export interface Profile {
   otpExpirySeconds: number;
   emailsPerHour: number;
   disableSignup: boolean;
+  /**
+   * Whether the project signs people in by email (code or link). Default true. False leaves a data
+   * project that keeps its people but signs nobody in: the identity project does that for it.
+   */
+  emailSignIn?: boolean;
   siteURL: string;
   redirectURLs: string[];
   oauthServer?: { enabled: boolean; authorizationPath: string; dynamicRegistration: boolean };
-  /** Every app's bundle ID that may sign in with Apple; the first is the primary client ID. */
+  /** Every app's bundle ID that may sign in with Apple; the first is the primary client ID. Off with none clears them. */
   apple?: { enabled: boolean; clientIds: string[] };
   /** Subject and an HTML file (relative to the templates folder) per email Supabase sends. */
   templates: Partial<Record<TemplateName, { subject: string; file: string }>>;
@@ -50,7 +55,7 @@ export function desiredConfig(profile: Profile, options: Options, readTemplate: 
     mailer_otp_exp: profile.otpExpirySeconds,
     rate_limit_email_sent: profile.emailsPerHour,
     disable_signup: profile.disableSignup,
-    external_email_enabled: true,
+    external_email_enabled: profile.emailSignIn ?? true,
     site_url: profile.siteURL,
     uri_allow_list: profile.redirectURLs.join(","),
   };
@@ -63,12 +68,10 @@ export function desiredConfig(profile: Profile, options: Options, readTemplate: 
     const ids = profile.apple.clientIds;
     if (profile.apple.enabled && !ids.length) throw new Error("Apple sign-in needs at least one client ID");
     config.external_apple_enabled = profile.apple.enabled;
-    if (ids.length) {
-      // The Management API keeps the whole list in the client ID, comma-separated (an apply
-      // that sent additional IDs read back that way), and the additional field empty.
-      config.external_apple_client_id = ids.join(",");
-      config.external_apple_additional_client_ids = null;
-    }
+    // The Management API keeps the whole list in the client ID, comma-separated (an apply that
+    // sent additional IDs read back that way), and the additional field empty. No IDs clears both.
+    config.external_apple_client_id = ids.length ? ids.join(",") : null;
+    config.external_apple_additional_client_ids = null;
   }
   for (const [name, template] of Object.entries(profile.templates)) {
     if (!template) continue;
@@ -171,6 +174,7 @@ export function profileFrom(
     otpExpirySeconds: Number(current.mailer_otp_exp),
     emailsPerHour: Number(current.rate_limit_email_sent),
     disableSignup: current.disable_signup === true,
+    emailSignIn: current.external_email_enabled !== false,
     siteURL: String(current.site_url ?? ""),
     redirectURLs: String(current.uri_allow_list ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     oauthServer: current.oauth_server_enabled === undefined ? undefined : {

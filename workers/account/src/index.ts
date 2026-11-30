@@ -3,8 +3,9 @@
 //
 //   /account                         sign in; your apps and the AI apps you've connected, with Disconnect
 //   /account/oauth/consent           the identity project's OAuth consent page (its authorization path)
-//   /account/<realm>/oauth/consent   an older project's own consent page, while it still runs OAuth
 //   /account/assets/account.{js,css} the one script and stylesheet
+//   /account/<anything else>         redirects to /account (retired pages, such as Tempo's own
+//                                    consent page until 2026-11-30, land on the account page)
 //
 // Configuration is deploy-time vars (config.ts): nothing private is in this repo.
 
@@ -43,7 +44,7 @@ const text = (status: number, body: string, extra: Record<string, string> = {}) 
 export function createHandler() {
   let cached: { key: string; config: Config } | undefined;
   const setup = (env: Env) => {
-    const key = [env.IDENTITY_URL, env.IDENTITY_ANON_KEY, env.BRAND, env.APPS, env.REALMS].join("|");
+    const key = [env.IDENTITY_URL, env.IDENTITY_ANON_KEY, env.BRAND, env.APPS].join("|");
     if (cached?.key !== key) cached = { key, config: parseConfig(env) };
     return cached.config;
   };
@@ -72,11 +73,8 @@ export function createHandler() {
     if (rest === "/oauth/consent") return page("consent", config.identity);
     if (rest === "/assets/account.js") return asset("text/javascript; charset=utf-8", SCRIPT);
     if (rest === "/assets/account.css") return asset("text/css; charset=utf-8", STYLE);
-    const [, key, tail] = /^\/([a-z][a-z0-9]{0,15})(\/.*)?$/.exec(rest) ?? [];
-    const realm = key ? config.realms.get(key) : undefined;
-    if (realm && tail === "/oauth/consent") return page("consent", realm);
-    if (realm) return new Response(null, { status: 302, headers: { Location: BASE } });
-    return text(404, "Not found");
+    if (rest.startsWith("/assets/")) return text(404, "Not found");
+    return new Response(null, { status: 302, headers: { Location: BASE, "Cache-Control": "no-store" } });
   };
 }
 

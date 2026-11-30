@@ -10,11 +10,6 @@ export interface Env {
   BRAND?: string;
   /** [{"prefix":"grak","name":"…","home":"/grak"}, …]: the apps one consent covers. */
   APPS?: string;
-  /**
-   * Optional older sign-in projects that still run their own OAuth server, served at
-   * /account/<key>/oauth/consent: {"<key>":{"url":"https://<ref>.supabase.co","anonKey":"…","name":"…"}}.
-   */
-  REALMS?: string;
 }
 
 export interface App {
@@ -26,7 +21,7 @@ export interface App {
 
 /** A Supabase project whose Auth signs people in on one of these pages. */
 export interface Realm {
-  /** "identity", or the key under which an older project is served. */
+  /** "identity": the key the page stores its session under. */
   key: string;
   url: string;
   anonKey: string;
@@ -37,7 +32,6 @@ export interface Realm {
 export interface Config {
   brand: string;
   identity: Realm;
-  realms: Map<string, Realm>;
 }
 
 const NAME = /^[^<>"&\n]{1,60}$/;
@@ -81,19 +75,5 @@ export function parseConfig(env: Env): Config {
     anonKey: anonKey(env.IDENTITY_ANON_KEY, "IDENTITY_ANON_KEY"),
     apps: parseApps(env.APPS),
   };
-  const raw = JSON.parse(env.REALMS ?? "{}") as Record<string, { url?: string; anonKey?: string; name?: string }>;
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new Error("REALMS must be an object");
-  const realms = new Map<string, Realm>();
-  for (const [key, realm] of Object.entries(raw)) {
-    if (!KEY.test(key) || ["assets", "oauth", "identity"].includes(key)) throw new Error("bad realm key: " + key);
-    const name = String(realm?.name ?? "");
-    if (!NAME.test(name)) throw new Error("bad realm name: " + key);
-    realms.set(key, {
-      key,
-      url: origin(realm?.url, "REALMS." + key + ".url"),
-      anonKey: anonKey(realm?.anonKey, "REALMS." + key + ".anonKey"),
-      apps: [{ prefix: key, name }],
-    });
-  }
-  return { brand, identity, realms };
+  return { brand, identity };
 }

@@ -10,6 +10,7 @@
 #       uses: rakshith48/rak-kit/.github/workflows/deploy-supabase.yml@<commit> # vX.Y.Z
 #       with:
 #         project-ref: <ref>
+#         environment: production   # optional: a GitHub Environment holding the token
 #       secrets:
 #         SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
 #
@@ -64,6 +65,14 @@ on:
         required: false
         type: string
         default: "2.116.0"
+      environment:
+        description: >-
+          A GitHub Environment for the deploy job. Its secrets reach only a job that names it, so a
+          token kept there (with deployment branches limited to main) is out of reach of any other
+          workflow or branch. Empty runs without one and uses repository secrets.
+        required: false
+        type: string
+        default: ""
       dry-run:
         description: >-
           Check the token and print every command the deploy would run instead of running it:
@@ -86,6 +95,7 @@ jobs:
     name: Deploy
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment: ${{ inputs.environment }}
     # The token goes only to the steps that call Supabase, never to checkout or setup-cli.
     env:
       SUPABASE_PROJECT_REF: ${{ inputs.project-ref }}
@@ -95,11 +105,12 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: |
           if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
-            echo "::error::the SUPABASE_ACCESS_TOKEN secret is empty: set the app's repository secret"
+            echo "::error::the SUPABASE_ACCESS_TOKEN secret is empty: set it in the app's repository, or in the Environment named by the environment input"
             exit 1
           fi
 
-      - uses: actions/checkout@v4
+      # Pinned to a commit, like every step in this job.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
 

@@ -24,6 +24,10 @@ import Testing
           .posixPermissions] as? Int
       #expect(mode == 0o600)
     #endif
+    #if canImport(Darwin)
+      let fresh = URL(fileURLWithPath: directory.path, isDirectory: true)
+      #expect(try fresh.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+    #endif
     try reopened.save(nil)
     try reopened.saveVerifier(nil)
     #expect(try store.load() == nil)

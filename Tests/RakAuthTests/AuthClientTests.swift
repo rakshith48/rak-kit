@@ -56,6 +56,27 @@ import Testing
     #expect(try await self.client(store).currentSession()?.userId == session.userId, "restored after a relaunch")
   }
 
+  @Test(arguments: [6, 8, 10]) func codesOfSixToTenDigitsSignIn(length: Int) async throws {
+    server.codeLength = length
+    let auth = try client()
+    try await auth.sendCode(to: "person@example.test")
+    let code = try #require(server.lastCode(for: "person@example.test"))
+    #expect(code.count == length)
+    let session = try await auth.verify(code: code, email: "person@example.test")
+    #expect(session.userId == server.person("person@example.test")?.id)
+  }
+
+  @Test func aCodeLongerThanTenDigitsNeverReachesTheServer() async throws {
+    let auth = try client()
+    try await auth.sendCode(to: "person@example.test")
+    let before = server.requests.count
+    let long = await #expect(throws: AuthError.self) {
+      try await auth.verify(code: "12345678901", email: "person@example.test")
+    }
+    #expect(long?.kind == .invalidCode)
+    #expect(server.requests.count == before)
+  }
+
   @Test func aWrongOrShortCodeIsRefused() async throws {
     let auth = try client()
     try await auth.sendCode(to: "person@example.test")

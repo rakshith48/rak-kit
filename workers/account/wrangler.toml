@@ -1,6 +1,6 @@
 # rak-account: the account pages every app shares (workers/account/README.md). Free plan, no
 # bindings. Configuration is deploy-time vars, never committed (this repo is public):
-#   IDENTITY_URL, IDENTITY_ANON_KEY, BRAND and APPS (see src/config.ts)
+#   IDENTITY_URL, IDENTITY_ANON_KEY, BRAND, APPS, and optionally LINKS, RETURN_HOSTS, RETURN_SCHEMES (see src/config.ts)
 name = "rak-account"
 main = "src/index.ts"
 compatibility_date = "2026-11-01"

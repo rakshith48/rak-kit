@@ -8,7 +8,7 @@ const APPS = [
   { prefix: "grak", name: "GRak Reader", url: "https://grak.example.com/functions/v1/mcp" },
   { prefix: "tempo", name: "Tempo", url: "https://tempo.example.com/functions/v1/mcp" },
 ];
-const env = { APPS: JSON.stringify(APPS), IDENTITY_ISSUER: ISS };
+const env = { APPS: JSON.stringify(APPS), IDENTITY_ISSUER: ISS, IDENTITY_ANON_KEY: "publishable-key-for-tests-0123" };
 const NOW = Math.floor(Date.now() / 1000);
 
 const b64 = (bytes: Uint8Array) =>
@@ -25,6 +25,7 @@ async function token(claims: Record<string, unknown> = {}) {
       role: "authenticated",
       exp: NOW + 600,
       client_id: "c1",
+      session_id: "s1",
       ...claims,
     })
   }`;
@@ -34,21 +35,29 @@ async function token(claims: Record<string, unknown> = {}) {
   return `${input}.${b64(sig)}`;
 }
 
+/** The identity project's answer to GET /user: the session in the token ended if it's in `ended`. */
+function sessionAnswer(init: RequestInit | undefined, ended: Set<string>): Promise<Response> {
+  const auth = new Headers(init?.headers).get("Authorization") ?? "";
+  const sid = JSON.parse(atob(auth.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).session_id;
+  return Promise.resolve(new Response("{}", { status: ended.has(sid) ? 403 : 200 }));
+}
+
 type Upstream = (body: { id: number; method: string; params: Record<string, unknown> }, headers: Headers) => Response;
-function hub(upstreams: Record<string, Upstream>) {
+function hub(upstreams: Record<string, Upstream>, ended = new Set<string>()) {
   const seen: { url: string; auth: string | null; version: string | null; body: Record<string, unknown> }[] = [];
   const handle = createHandler((url: string, init?: RequestInit) => {
     if (url === `${ISS}/.well-known/jwks.json`) return Promise.resolve(Response.json({ keys: [jwk] }));
+    if (url === `${ISS}/user`) return sessionAnswer(init, ended);
     const headers = new Headers(init?.headers);
     const body = JSON.parse(String(init?.body));
     seen.push({ url, auth: headers.get("Authorization"), version: headers.get("MCP-Protocol-Version"), body });
     const app = APPS.find((a) => a.url === url)!;
     return Promise.resolve(upstreams[app.prefix](body, headers));
   });
-  const post = async (message: unknown, opts: { auth?: string | null; origin?: string } = {}) => {
+  const post = async (message: unknown, opts: { auth?: string | null; origin?: string; path?: string } = {}) => {
     const auth = opts.auth === undefined ? `Bearer ${await token()}` : opts.auth;
     return handle(
-      new Request("https://hub.example.com/mcp", {
+      new Request("https://hub.example.com" + (opts.path ?? "/mcp"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -255,6 +264,8 @@ Deno.test("configuration and routing", () => {
       { ...env, IDENTITY_ISSUER: "https://identity.example.com" },
       { ...env, PUBLIC_ORIGINS: "http://apps.example.com" },
       { ...env, PUBLIC_ORIGINS: "https://apps.example.com/mcp" },
+      { ...env, IDENTITY_ANON_KEY: undefined },
+      { ...env, IDENTITY_ANON_KEY: "short" },
     ]
   ) {
     let threw = false;
@@ -282,11 +293,19 @@ Deno.test("configuration and routing", () => {
 // must hand it only the caller's own token, refuse anything else before the app sees it, and show
 // nothing, without an error, to a person the app has nothing for.
 const LINKED = [...APPS, { prefix: "gather", name: "Gather", url: "https://gather.example.com/mcp" }];
-const linkedEnv = { APPS: JSON.stringify(LINKED), IDENTITY_ISSUER: ISS };
+const linkedEnv = { ...env, APPS: JSON.stringify(LINKED) };
 const forger = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
 async function signed(claims: Record<string, unknown>, key = pair.privateKey) {
   const input = `${enc({ alg: "ES256", kid: "k1", typ: "JWT" })}.${
-    enc({ iss: ISS, aud: "authenticated", role: "authenticated", exp: NOW + 600, client_id: "c1", ...claims })
+    enc({
+      iss: ISS,
+      aud: "authenticated",
+      role: "authenticated",
+      exp: NOW + 600,
+      client_id: "c1",
+      session_id: "s1",
+      ...claims,
+    })
   }`;
   const sig = new Uint8Array(
     await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(input)),
@@ -306,6 +325,7 @@ function linkedHub(linked: Set<string>) {
   const anyAppSaw: string[] = [];
   const handle = createHandler((url: string, init?: RequestInit) => {
     if (url === `${ISS}/.well-known/jwks.json`) return Promise.resolve(Response.json({ keys: [jwk] }));
+    if (url === `${ISS}/user`) return sessionAnswer(init, new Set());
     const auth = new Headers(init?.headers).get("Authorization") ?? "";
     const body = JSON.parse(String(init?.body));
     anyAppSaw.push(url);
@@ -409,4 +429,67 @@ Deno.test("write tools keep their schema and annotations through the hub", async
   assertEquals(update.inputSchema, HOLDING_SCHEMA);
   const read = list.result.tools.find((t: Tool) => t.name === "gather_get_net_worth");
   assertEquals(read.annotations, { readOnlyHint: true, openWorldHint: false });
+});
+
+Deno.test("a token whose session has ended at the identity project (a disconnected app) is refused before any app sees it", async () => {
+  const ended = new Set<string>();
+  const { post, seen } = hub({ grak: tools(["list_items"]), tempo: tools(["get_stats"]) }, ended);
+  const live = await token({ session_id: "live" });
+  const gone = await token({ session_id: "gone" });
+  assertEquals((await post(rpc(1, "tools/list"), { auth: `Bearer ${live}` })).status, 200);
+  const before = seen.length;
+  ended.add("gone");
+  for (const message of [rpc(2, "tools/list"), rpc(3, "tools/call", { name: "grak_list_items" })]) {
+    const res = await post(message, { auth: `Bearer ${gone}` });
+    assertEquals(res.status, 401);
+    assert(res.headers.get("WWW-Authenticate")!.includes("the session has ended"));
+  }
+  assertEquals(seen.length, before, "no app was called for the ended session");
+});
+
+Deno.test("a session check the identity project can't answer is a 503, not a dead credential", async () => {
+  const handle = createHandler((url: string) =>
+    url === `${ISS}/.well-known/jwks.json`
+      ? Promise.resolve(Response.json({ keys: [jwk] }))
+      : Promise.resolve(new Response("down", { status: 502 }))
+  );
+  const res = await handle(
+    new Request("https://hub.example.com/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${await token()}` },
+      body: JSON.stringify(rpc(1, "ping")),
+    }),
+    env,
+  );
+  assertEquals([res.status, res.headers.get("Retry-After")], [503, "30"]);
+});
+
+Deno.test("/mcp/<prefix> serves one app alone, with its own metadata and 401", async () => {
+  const { handle, post, seen } = hub({ grak: tools(["list_items"]), tempo: tools(["get_stats"]) });
+  const list = await (await post(rpc(1, "tools/list"), { path: "/mcp/tempo" })).json();
+  assertEquals(list.result.tools.map((t: { name: string }) => t.name), ["tempo_get_stats"]);
+  assert(seen.every((s) => s.url === APPS[1].url), "only that app was asked");
+  const other = await (await post(rpc(2, "tools/call", { name: "grak_list_items" }), { path: "/mcp/tempo" })).json();
+  assertEquals(other.error.code, -32602, "another app's tool isn't there");
+  const init = await (await post(rpc(3, "initialize"), { path: "/mcp/tempo/" })).json();
+  assert(init.result.instructions.includes("tempo_ for Tempo") && !init.result.instructions.includes("grak_"));
+  const challenge = await post(rpc(4, "ping"), { auth: null, path: "/mcp/tempo" });
+  assertEquals(challenge.status, 401);
+  assert(
+    challenge.headers.get("WWW-Authenticate")!.includes(
+      'resource_metadata="https://hub.example.com/.well-known/oauth-protected-resource/mcp/tempo"',
+    ),
+  );
+  const md =
+    await (await handle(new Request("https://hub.example.com/.well-known/oauth-protected-resource/mcp/tempo"), env))
+      .json();
+  assertEquals(md, {
+    resource: "https://hub.example.com/mcp/tempo",
+    authorization_servers: [ISS],
+    bearer_methods_supported: ["header"],
+  });
+  for (const path of ["/mcp/nope", "/mcp/tempo/x", "/.well-known/oauth-protected-resource/mcp/nope"]) {
+    const res = await handle(new Request("https://hub.example.com" + path, { method: "POST", body: "{}" }), env);
+    assertEquals(res.status, 404, path);
+  }
 });

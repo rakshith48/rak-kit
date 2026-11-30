@@ -3,8 +3,8 @@
 // (Deno), Cloudflare Workers and Node. An app's MCP function uses it to accept tokens from the
 // identity project as well as its own; the MCP hub uses it to refuse a bad token before fanning out.
 //
-// Checks, in order: three base64url parts; alg ES256 or RS256 with a kid (legacy HS256 tokens are
-// refused); iss is one of the trusted issuers (exact match); the signature verifies with that
+// Checks, in order: three base64url parts; alg ES256 with a kid (RS256, PS256 and the legacy HS256
+// are refused, and only P-256 EC keys are loaded from a JWKS); iss is one of the trusted issuers (exact match); the signature verifies with that
 // issuer's key for the kid (JWKS fetched on demand with a timeout, cached, refetched for an unknown
 // kid at most every 30 s, successful or not); exp and nbf with a small clock skew; aud contains the
 // audience; role; a sub; and, when asked, an OAuth client_id (only tokens minted through a consent
@@ -74,19 +74,17 @@ export function bearer(req: Request): string | null {
 type ImportParams = Parameters<typeof crypto.subtle.importKey>[2];
 type VerifyParams = Parameters<typeof crypto.subtle.verify>[0];
 
-const ALGORITHMS: Record<string, { import: ImportParams; verify: VerifyParams }> = {
-  ES256: { import: { name: "ECDSA", namedCurve: "P-256" }, verify: { name: "ECDSA", hash: "SHA-256" } },
-  RS256: {
-    import: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    verify: { name: "RSASSA-PKCS1-v1_5" },
-  },
+/** The one algorithm verified. Supabase Auth signs with ES256; an RSA key in a JWKS is never loaded. */
+const ES256: { import: ImportParams; verify: VerifyParams } = {
+  import: { name: "ECDSA", namedCurve: "P-256" },
+  verify: { name: "ECDSA", hash: "SHA-256" },
 };
 
 const REFETCH_COOLDOWN_SECONDS = 30;
 const MAX_TOKEN_LENGTH = 16_384;
 
 interface KeySet {
-  keys: Map<string, { alg: string; key: CryptoKey }>;
+  keys: Map<string, CryptoKey>;
   /** The last fetch attempt, successful or not, so a down issuer isn't hammered either. */
   triedAt: number;
   fetchedAt: number;
@@ -130,19 +128,15 @@ export function createTokenVerifier(options: VerifierOptions): VerifyToken {
       throw new TokenError("the issuer's keys are unavailable", true);
     }
     set.failed = false;
-    const keys = new Map<string, { alg: string; key: CryptoKey }>();
+    const keys = new Map<string, CryptoKey>();
     for (const jwk of body.keys ?? []) {
-      const alg = jwk.alg ?? (jwk.kty === "EC" ? "ES256" : jwk.kty === "RSA" ? "RS256" : "");
-      const params = Object.hasOwn(ALGORITHMS, alg) ? ALGORITHMS[alg] : undefined;
-      if (!jwk.kid || !params || (alg === "ES256" && jwk.crv !== "P-256")) continue;
+      if (!jwk.kid || jwk.kty !== "EC" || jwk.crv !== "P-256" || (jwk.alg ?? "ES256") !== "ES256") continue;
       const { kid: _kid, alg: _alg, key_ops: _ops, use: _use, ...material } = jwk as unknown as Record<string, unknown>;
       try {
-        keys.set(jwk.kid, {
-          alg,
-          key: await crypto.subtle.importKey("jwk", material as unknown as JsonWebKey, params.import, false, [
-            "verify",
-          ]),
-        });
+        keys.set(
+          jwk.kid,
+          await crypto.subtle.importKey("jwk", material as unknown as JsonWebKey, ES256.import, false, ["verify"]),
+        );
       } catch {
         // a malformed key is skipped; a token that names it fails as an unknown key
       }
@@ -151,7 +145,7 @@ export function createTokenVerifier(options: VerifierOptions): VerifyToken {
     set.fetchedAt = now();
   }
 
-  async function keyFor(iss: string, kid: string, alg: string): Promise<CryptoKey> {
+  async function keyFor(iss: string, kid: string): Promise<CryptoKey> {
     const url = issuers.get(iss)!;
     let set = sets.get(iss);
     if (!set) sets.set(iss, set = { keys: new Map(), triedAt: -Infinity, fetchedAt: -Infinity, failed: false });
@@ -169,11 +163,10 @@ export function createTokenVerifier(options: VerifierOptions): VerifyToken {
         if (!set.keys.has(kid)) throw error;
       }
     }
-    const entry = set.keys.get(kid);
-    if (!entry && set.failed) throw new TokenError("the issuer's keys are unavailable", true);
-    if (!entry) throw new TokenError("no key of the issuer matches the token's kid");
-    if (entry.alg !== alg) throw new TokenError("the token's alg doesn't match its key");
-    return entry.key;
+    const key = set.keys.get(kid);
+    if (!key && set.failed) throw new TokenError("the issuer's keys are unavailable", true);
+    if (!key) throw new TokenError("no key of the issuer matches the token's kid");
+    return key;
   }
 
   return async (token: string): Promise<Claims> => {
@@ -184,17 +177,16 @@ export function createTokenVerifier(options: VerifierOptions): VerifyToken {
     const claims = decodeJSON(parts[1]) as Partial<Claims> | null;
     const signature = decodeBytes(parts[2]);
     if (!header || !claims || !signature) throw new TokenError("not a JWT");
-    const alg = typeof header.alg === "string" ? header.alg : "";
-    if (!Object.hasOwn(ALGORITHMS, alg)) throw new TokenError("the token isn't signed with ES256 or RS256");
+    if (header.alg !== "ES256") throw new TokenError("the token isn't signed with ES256");
     if (typeof header.kid !== "string" || !header.kid) throw new TokenError("the token has no kid");
     if (header.crit !== undefined) throw new TokenError("the token has critical header parameters");
     if (typeof claims.iss !== "string" || !issuers.has(claims.iss)) {
       throw new TokenError("the token's issuer isn't trusted");
     }
-    const key = await keyFor(claims.iss, header.kid, alg);
+    const key = await keyFor(claims.iss, header.kid);
     const signed = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
-    if (alg === "ES256" && signature.length !== 64) throw new TokenError("the signature doesn't verify");
-    if (!await crypto.subtle.verify(ALGORITHMS[alg].verify, key, signature, signed)) {
+    if (signature.length !== 64) throw new TokenError("the signature doesn't verify");
+    if (!await crypto.subtle.verify(ES256.verify, key, signature, signed)) {
       throw new TokenError("the signature doesn't verify");
     }
     const t = now();

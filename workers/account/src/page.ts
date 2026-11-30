@@ -3,7 +3,7 @@
 // under a strict CSP (no inline script or style). The script talks only to the realm's Supabase
 // Auth REST API with its public anon key.
 
-import type { App, Link, Realm } from "./config.ts";
+import type { App, Link, Realm, Returns } from "./config.ts";
 
 export type Mode = "home" | "consent";
 
@@ -98,16 +98,53 @@ button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .danger { background: none; color: var(--danger); min-height: 36px; padding: 0 6px; font-weight: 500; font-size: 15px; }
 .error { color: var(--danger); font-size: 15px; margin: 12px 2px 0; }
 .note { color: var(--muted); font-size: 13px; margin: 18px 2px 0; }
+.eyebrow { color: var(--muted); font-size: 15px; font-weight: 600; margin: 20px 0 0; }
+h1.host { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 26px; letter-spacing: -0.2px; margin-top: 6px; }
+.lede + .sub { margin: -14px 2px 20px; }
+#linked-data:empty { display: none; }
+.card + .sub { margin: -8px 2px 0; }
+.switch { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 15px; cursor: pointer; }
+.switch input { width: 20px; height: 20px; padding: 0; margin: 0; accent-color: var(--accent); flex: none; }
+#access-note { margin: -12px 2px 0; }
 [hidden] { display: none !important; }
+`;
+
+/** The page's pure decisions, in the browser's own JavaScript (tests run this exact text). */
+export const HELPERS = String.raw`
+// Whether a consent may send the browser back to this address: https on an allowed host or its
+// subdomains, http on this computer (a desktop app's loopback), or an allowed app scheme. Nothing
+// else, so an app someone registered with their own return address never gets an Allow button.
+function returnAllowed(uri, hosts, schemes) {
+  let u;
+  try { u = new URL(uri); } catch { return false; }
+  if (u.username || u.password) return false;
+  if (u.protocol === "https:") return hosts.some((h) => u.hostname === h || u.hostname.endsWith("." + h));
+  if (u.protocol === "http:") return u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+  return schemes.indexOf(u.protocol.slice(0, -1)) !== -1;
+}
+// What the person is told they're connecting: the address the app returns to, never its own name.
+function returnLabel(uri) {
+  try {
+    const u = new URL(uri);
+    if (u.protocol === "https:") return u.host;
+    if (u.protocol === "http:") return "an app on this computer (" + u.host + ")";
+    return "the " + u.protocol.slice(0, -1) + " app on this device";
+  } catch { return String(uri); }
+}
 `;
 
 export const SCRIPT = String.raw`
 "use strict";
+${HELPERS}
 const cfg = document.documentElement.dataset;
 const MODE = cfg.mode;
 const BASE = cfg.base;
 const APPS = JSON.parse(cfg.apps || "[]");
 const LINKS = JSON.parse(cfg.links || "[]");
+const RETURN_HOSTS = JSON.parse(cfg.returnHosts || "[]");
+const RETURN_SCHEMES = JSON.parse(cfg.returnSchemes || "[]");
+// The return address of the request on screen, checked again before a decision is sent.
+let returnsTo = null;
 const KEY = "account.session." + cfg.realm;
 const params = new URLSearchParams(location.search);
 const authorizationId = params.get("authorization_id");
@@ -226,12 +263,15 @@ async function loadRequest() {
   }
   if (!("authorization_id" in data)) {
     const url = safeUrl(data.redirect_url);
-    if (!url) return problem("That app's return address isn't one this page will open.");
+    if (!url || !returnAllowed(url, RETURN_HOSTS, RETURN_SCHEMES)) return refuseReturn(data.redirect_url);
     show("step-done");
     return location.assign(url);
   }
+  if (!returnAllowed(data.redirect_uri, RETURN_HOSTS, RETURN_SCHEMES)) return refuseReturn(data.redirect_uri);
+  returnsTo = data.redirect_uri;
   const name = label(data.client && data.client.name);
-  $("title").textContent = "Connect " + name;
+  const where = returnLabel(data.redirect_uri);
+  $("title").textContent = where;
   $("client-name").textContent = name;
   $("client-name-2").textContent = name;
   $("redirect-host").textContent = hostOf(data.redirect_uri);
@@ -239,14 +279,47 @@ async function loadRequest() {
   $("scopes").textContent = scopes ? "Scopes it asked for: " + scopes : "";
   $("scopes").hidden = !scopes;
   $("signed-in-as").textContent = (s.user && s.user.email) || "you";
-  document.title = "Connect " + name + " · " + cfg.brand;
+  document.title = "Connect " + where + " · " + cfg.brand;
+  await showLinkedData(s);
   show("step-consent");
+}
+
+// The request named a return address this page doesn't connect: say so, and never offer Allow.
+function refuseReturn(uri) {
+  problem(
+    "This request would send you back to " + hostOf(uri) + ", which isn't one of the AI apps this page connects to " +
+      "your account, so there is nothing to allow here. If you meant to connect it, ask for its address to be added.",
+  );
+}
+
+// Linked outside accounts (LINKS) an AI app can reach once the person switches them on for it.
+async function showLinkedData(s) {
+  const list = $("linked-data");
+  list.replaceChildren();
+  for (const link of LINKS) {
+    let linked = true;
+    try {
+      linked = !!(await linkApi(link, "")).linked;
+    } catch {
+      linked = true;
+    }
+    if (!linked) continue;
+    const li = document.createElement("li");
+    li.dataset.testid = "account.linkedData." + link.prefix;
+    li.textContent = "Use your " + link.name + " account" + (link.data ? ": " + link.data : "");
+    const sub = document.createElement("p");
+    sub.className = "sub";
+    sub.textContent = "Only once you switch on “Can use " + link.name + "” for this app on your account page. It starts off.";
+    li.append(sub);
+    list.append(li);
+  }
 }
 
 async function decide(approve) {
   const allow = $("allow"), deny = $("deny");
   const s = session();
   if (!s) return show("step-email");
+  if (!returnAllowed(returnsTo, RETURN_HOSTS, RETURN_SCHEMES)) return refuseReturn(returnsTo);
   busy(allow, true, approve ? "Allowing…" : "Allow");
   busy(deny, true, approve ? "Deny" : "Denying…");
   error("consent-error", "");
@@ -257,7 +330,7 @@ async function decide(approve) {
       body: { action: approve ? "approve" : "deny" },
     });
     const url = safeUrl(data.redirect_url);
-    if (!url) throw new Error("that app's return address isn't one this page will open");
+    if (!url || !returnAllowed(url, RETURN_HOSTS, RETURN_SCHEMES)) return refuseReturn(data.redirect_url);
     $("done-text").textContent = approve ? "Allowed. Taking you back to the app…" : "Denied. Taking you back to the app…";
     show("step-done");
     location.assign(url);
@@ -292,7 +365,7 @@ async function loadHome() {
     list.append(li);
   }
   show("step-home");
-  await Promise.all([loadGrants(s), loadLinks(s)]);
+  await loadGrants(s, await loadLinks(s));
 }
 
 // Accounts with an outside service that an app's backend keeps for this person (LINKS): the
@@ -330,10 +403,12 @@ async function linkApi(link, path, opts) {
   return data || {};
 }
 
+// Shows each LINKS row and answers the ones that are linked, for the per-app switches.
 let linksRun = 0;
 async function loadLinks(s) {
   const list = $("links");
-  if (!list) return;
+  if (!list) return [];
+  const linked = [];
   const run = ++linksRun;
   error("links-error", "");
   list.replaceChildren();
@@ -357,13 +432,17 @@ async function loadLinks(s) {
     try {
       state = await linkApi(link, "");
     } catch (e) {
-      if (run !== linksRun) return;
-      if (e.signedOut) return show("step-email");
+      if (run !== linksRun) return [];
+      if (e.signedOut) {
+        show("step-email");
+        return [];
+      }
       status.textContent = "Couldn't check (" + e.message + "). Reload the page to try again.";
       continue;
     }
-    if (run !== linksRun) return;
+    if (run !== linksRun) return [];
     if (state.linked) {
+      linked.push(link);
       status.textContent = state.account ? "Linked as " + state.account : "Linked";
       button.className = "danger";
       button.textContent = "Unlink";
@@ -372,7 +451,7 @@ async function loadLinks(s) {
         busy(button, true, "Unlinking…");
         try {
           await linkApi(link, "", { method: "DELETE" });
-          await loadLinks(s);
+          await loadHome();
         } catch (e) {
           busy(button, false, "Unlink");
           error("links-error", link.name + " wasn't unlinked (" + e.message + "). Try again.");
@@ -387,6 +466,7 @@ async function loadLinks(s) {
     }
     button.hidden = false;
   }
+  return linked;
 }
 
 let linking = null;
@@ -424,9 +504,18 @@ async function sendLink(where) {
   }
 }
 
-async function loadGrants(s) {
+// The AI apps this person connected, each with Disconnect and, per linked account, a switch for
+// whether that app may use it (the backend's /link/clients; a new app starts with it off).
+async function loadGrants(s, linked) {
   const list = $("grants");
   error("grants-error", "");
+  const note = $("access-note");
+  if (note) {
+    note.textContent = linked && linked.length
+      ? "An AI app can use " + joinNames(linked.map((l) => l.name)) + " only once you switch it on for that app here."
+      : "";
+    note.hidden = !(linked && linked.length);
+  }
   let grants;
   try {
     grants = await auth("/user/oauth/grants", { token: s.access_token });
@@ -437,6 +526,17 @@ async function loadGrants(s) {
     }
     return error("grants-error", "Connected apps didn't load. Reload the page to try again.");
   }
+  // The backend is told which apps this page shows, so it can answer for apps it knew before its switch existed.
+  const among = (Array.isArray(grants) ? grants : []).map((g) => g.client && g.client.id).filter(Boolean);
+  const access = {};
+  await Promise.all((linked || []).map(async (link) => {
+    try {
+      const r = await linkApi(link, "/clients?among=" + encodeURIComponent(among.join(",")));
+      access[link.prefix] = new Set(Array.isArray(r.clients) ? r.clients : []);
+    } catch {
+      access[link.prefix] = null;
+    }
+  }));
   list.replaceChildren();
   if (!Array.isArray(grants) || !grants.length) {
     const li = document.createElement("li");
@@ -456,6 +556,7 @@ async function loadGrants(s) {
     since.className = "sub";
     since.textContent = g.granted_at ? "Since " + new Date(g.granted_at).toLocaleDateString() : "";
     text.append(name, since);
+    for (const link of linked || []) text.append(accessSwitch(link, id, access[link.prefix], among));
     const button = document.createElement("button");
     button.type = "button";
     button.className = "danger";
@@ -464,6 +565,12 @@ async function loadGrants(s) {
     button.addEventListener("click", async () => {
       busy(button, true, "Disconnecting…");
       try {
+        for (const link of linked || []) {
+          if (access[link.prefix] && access[link.prefix].has(id)) {
+            const query = "?client_id=" + encodeURIComponent(id) + "&among=" + encodeURIComponent(among.join(","));
+            await linkApi(link, "/clients" + query, { method: "DELETE" }).catch(() => null);
+          }
+        }
         await auth("/user/oauth/grants?client_id=" + encodeURIComponent(id), { method: "DELETE", token: s.access_token });
         await loadGrants(s);
       } catch (e) {
@@ -474,6 +581,39 @@ async function loadGrants(s) {
     li.append(text, button);
     list.append(li);
   }
+}
+
+function accessSwitch(link, clientId, allowed, among) {
+  const row = document.createElement("label");
+  row.className = "switch";
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.setAttribute("role", "switch");
+  box.dataset.testid = "account.access." + link.prefix + "." + clientId;
+  box.checked = !!(allowed && allowed.has(clientId));
+  box.disabled = !allowed;
+  const text = document.createElement("span");
+  text.textContent = "Can use " + link.name + (allowed ? "" : " (couldn't check; reload to try again)");
+  box.addEventListener("change", async () => {
+    const on = box.checked;
+    box.disabled = true;
+    error("grants-error", "");
+    try {
+      await linkApi(
+        link,
+        on ? "/clients" : "/clients?client_id=" + encodeURIComponent(clientId) + "&among=" + encodeURIComponent(among.join(",")),
+        on ? { method: "POST", body: { client_id: clientId, among } } : { method: "DELETE" },
+      );
+    } catch (e) {
+      if (e.signedOut) return show("step-email");
+      box.checked = !on;
+      error("grants-error", link.name + " access wasn't changed (" + e.message + "). Try again.");
+    } finally {
+      box.disabled = false;
+    }
+  });
+  row.append(box, text);
+  return row;
 }
 
 $("email-form").addEventListener("submit", async (event) => {
@@ -580,6 +720,15 @@ async function fromLink() {
     return STOP;
   }
   if (!linkExpected()) {
+    if (MODE === "consent") {
+      // A link nobody asked for here, landing on a connection request, is how a stranger would
+      // walk someone to their own app's Allow button: drop the request, not just the session.
+      problem(
+        "This sign-in link wasn't asked for in this browser, so the connection request that came with it has been " +
+          "dropped. If you were connecting an AI app, start again from that app.",
+      );
+      return STOP;
+    }
     show("step-email");
     error("email-error", "That sign-in link was asked for somewhere else. Send a code from this page instead.");
     return STOP;
@@ -609,12 +758,16 @@ export interface PageOptions {
   realm: Realm;
   brand: string;
   base: string;
-  /** Accounts to link on the home page; none by default. */
+  /** Accounts to link on the home page, named on the consent page when linked; none by default. */
   links?: Link[];
+  /** Where a consent may return to; nothing by default. */
+  returns?: Returns;
 }
 
 /** The HTML shell. Every value is attribute- or text-escaped; the script fills the rest in. */
-export function renderPage({ mode, realm, brand, base, links = [] }: PageOptions): string {
+export function renderPage(
+  { mode, realm, brand, base, links = [], returns = { hosts: [], schemes: [] } }: PageOptions,
+): string {
   const names = joinNames(realm.apps.map((a: App) => a.name));
   const b = escapeHtml(brand);
   const attrs = [
@@ -625,7 +778,9 @@ export function renderPage({ mode, realm, brand, base, links = [] }: PageOptions
     ["supabase-url", realm.url],
     ["anon-key", realm.anonKey],
     ["apps", JSON.stringify(realm.apps)],
-    ["links", JSON.stringify(mode === "home" ? links : [])],
+    ["links", JSON.stringify(links)],
+    ["return-hosts", JSON.stringify(returns.hosts)],
+    ["return-schemes", JSON.stringify(returns.schemes)],
   ].map(([k, v]) => "data-" + k + '="' + escapeHtml(v) + '"').join(" ");
   const consent = mode === "consent";
   return `<!doctype html>
@@ -663,7 +818,7 @@ export function renderPage({ mode, realm, brand, base, links = [] }: PageOptions
     <p class="lede">We emailed <strong id="sent-to" data-testid="account.sentTo"></strong>. Enter the code from it, or open its link on this device.</p>
     <form id="code-form" novalidate>
       <label class="label" for="code">Code</label>
-      <input id="code" data-testid="account.code" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required placeholder="••••••">
+      <input id="code" data-testid="account.code" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required>
       <div class="actions">
         <button id="verify" data-testid="account.verify" class="primary" type="submit">Continue</button>
         <button id="different-email" data-testid="account.differentEmail" class="quiet" type="button">Use a different email</button>
@@ -675,20 +830,21 @@ ${
     consent
       ? `
   <section id="step-consent" hidden aria-labelledby="title" data-testid="account.stepConsent">
-    <h1 id="title">Connect an app</h1>
-    <p class="lede"><strong id="client-name" data-testid="account.clientName"></strong> will act as <strong id="signed-in-as" data-testid="account.signedInAs"></strong> in ${
+    <p class="eyebrow">Connect an AI app to your account</p>
+    <h1 id="title" class="host" data-testid="account.returnsTo"></h1>
+    <p class="lede">wants to act as <strong id="signed-in-as" data-testid="account.signedInAs"></strong> in ${
         escapeHtml(names)
-      }. Its answers go through that app's AI provider.</p>
-    <span class="label">It can</span>
-    <ul class="card">
-      <li>Read what you can see in ${
+      }. After you choose, you go back to <strong class="mono" id="redirect-host" data-testid="account.redirectHost"></strong>. Only allow it if that's the AI app you just came from.</p>
+    <p class="sub">It calls itself “<span id="client-name" data-testid="account.clientName"></span>”. Any app can choose that name, so go by the address above.</p>
+    <span class="label">If you allow, it can, as you</span>
+    <ul class="card" data-testid="account.grantList">
+      <li>Read everything you can see in ${
         escapeHtml(names)
       }<p class="sub" id="scopes" hidden data-testid="account.scopes"></p></li>
-      <li>Add things as you<p class="sub">Marked as added by <span id="client-name-2"></span>. Each app keeps its own limits on what it may change and how much an hour.</p></li>
+      <li>Add and change things there<p class="sub">Marked as added by <span id="client-name-2"></span>. Each app keeps its own limits on what it may change and how much an hour.</p></li>
     </ul>
-    <ul class="card">
-      <li>After you choose, you go back to<p class="sub mono" id="redirect-host" data-testid="account.redirectHost"></p></li>
-    </ul>
+    <ul class="card" id="linked-data" data-testid="account.linkedDataList"></ul>
+    <p class="sub">Its answers go through that app's AI provider.</p>
     <div class="actions">
       <button id="allow" data-testid="account.allow" class="primary" type="button">Allow</button>
       <button id="deny" data-testid="account.deny" class="secondary" type="button">Deny</button>
@@ -717,8 +873,9 @@ ${
       }
     <span class="label">Connected AI apps</span>
     <ul class="card" id="grants" data-testid="account.grants"></ul>
+    <p id="access-note" class="sub" hidden data-testid="account.accessNote"></p>
     <p id="grants-error" class="error" role="alert" hidden data-testid="account.grantsError"></p>
-    <p class="note">Disconnecting stops the app at once from getting new access; what it already holds lasts up to an hour.</p>
+    <p class="note">Disconnecting stops the app within a minute.</p>
     <div class="actions"><button id="sign-out" data-testid="account.signOut" class="secondary" type="button">Sign out</button></div>
   </section>
 ${

@@ -250,3 +250,10 @@ Deno.test("the read-back gives up after its attempts and says what still differs
   assertEquals(left, [{ key: "site_url", from: "old", to: "new" }]);
   assertEquals(calls, 3);
 });
+
+Deno.test("the read-back reads once when the apply already shows", async () => {
+  let calls = 0;
+  const left = await settledDiff(() => Promise.resolve((calls++, { site_url: "new" })), { site_url: "new" }, 7, 60_000);
+  assertEquals(left, []);
+  assertEquals(calls, 1);
+});

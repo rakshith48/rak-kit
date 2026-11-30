@@ -9,7 +9,8 @@
 //
 // ABSENT_PREFIXES names apps that have nothing for this person (an app that needs an account linked
 // first, and the test user has none): their tools must be missing from the list, and calling one
-// must be a tool error from that app rather than a protocol error.
+// must be a tool error from that app itself, not the hub's "unreachable" or "refused". Put the
+// app's endpoint in DIRECT_URLS too, so an app that is down can't pass for one with nothing.
 //
 // USER_TOKEN stands in for the person on the consent page: the script approves the authorization
 // through the identity project's consent API, as the page does. Only ever a test user's.
@@ -153,10 +154,14 @@ const unknown = await client.callTool({ name: "nope_tool", arguments: {} }).then
 check("an unknown prefix is a protocol error", !!unknown);
 for (const prefix of (ABSENT_PREFIXES ?? "").split(",").filter(Boolean)) {
   const res = await client.callTool({ name: `${prefix}_probe`, arguments: {} }).then((r) => r, (e) => e);
+  const text = res?.content?.map((c) => c.text).join(" ") ?? "";
+  // The hub's own failures (app down, timed out, refused the token) are tool errors too; this must be
+  // the app's answer
+  const hubFailure = /^[^:]+: (is unreachable|didn't answer|answered|refused)/.test(text);
   check(
-    `${prefix}: a call by a person it has nothing for is that app's tool error`,
-    res?.isError === true,
-    res instanceof Error ? res.message.slice(0, 80) : "",
+    `${prefix}: a call by a person it has nothing for is that app's own tool error`,
+    res?.isError === true && !hubFailure,
+    res instanceof Error ? res.message.slice(0, 80) : text.slice(0, 80),
   );
 }
 

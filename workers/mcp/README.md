@@ -20,8 +20,9 @@ AI client ──OAuth (DCR, consent, token)──▶ identity project (Supabase 
   token, not an app's own session). A refused token is a 401 the client answers by signing in again. A JWKS outage is a
   503 with `Retry-After`, so clients don't throw a good credential away.
 - **Nothing for a person** is an empty list, not an error. An app whose backend needs a person's own account with an
-  outside service (linked once on the account page, `workers/account` "Linked accounts") lists no tools for anyone who
-  hasn't linked it, the test users included, and its tools simply aren't in their `tools/list`.
+  outside service (linked once on the account page, `workers/account` "Linked accounts") should answer `tools/list` with
+  no tools for anyone who hasn't linked it; that is the backend's rule, and the hub passes the empty list through, so
+  those tools simply aren't in that person's list.
 - **Write tools** reach the client exactly as the app describes them: name prefixed, title and description naming the
   app, and `inputSchema`, `annotations` (`readOnlyHint`, `destructiveHint`, …) and everything else unchanged. The
   client's own confirmation for writes is what guards them, as it is for clients connected to the app directly; the hub

@@ -30,16 +30,17 @@ Each entry in `LINKS` adds a row under **Linked accounts** on the home page: _No
 that link back on the page; the page never asks for a password and never sees the credential the backend keeps.
 
 The page calls the backend's link API at `<url>/link` with the person's identity session (`Authorization: Bearer`), and
-nothing else. CSP `connect-src` on the home page allows exactly the identity project and each `LINKS` origin. The
-backend:
+nothing else. That is the person's whole session, good for the identity project's own APIs until it expires, so list
+only first-party backends you run in `LINKS`. CSP `connect-src` on the home page allows exactly the identity project and
+each `LINKS` origin. The backend:
 
-| Request                          | Answer                                                                                       |
-| -------------------------------- | -------------------------------------------------------------------------------------------- |
-| `GET /link`                      | `{"linked": false}` or `{"linked": true, "account": "<what to show>"}`                       |
-| `POST /link/send` `{"email"}`    | `{}` once the service is sending a sign-in link to that address                              |
-| `POST /link` `{"email", "link"}` | `{"linked": true, "account"}` once the pasted link signed in                                 |
-| `DELETE /link`                   | `{"linked": false}`; the backend forgets the credential                                      |
-| any failure                      | a non-2xx status with `{"error": "<shown to the person as it is>"}`; 401 means sign in again |
+| Request                          | Answer                                                                                        |
+| -------------------------------- | --------------------------------------------------------------------------------------------- |
+| `GET /link`                      | `{"linked": false}` or `{"linked": true, "account": "<what to show>"}`                        |
+| `POST /link/send` `{"email"}`    | `{}` once the service is sending a sign-in link to that address                               |
+| `POST /link` `{"email", "link"}` | `{"linked": true, "account"}` once the pasted link signed in                                  |
+| `DELETE /link`                   | `{"linked": false}`; the backend forgets the credential                                       |
+| any failure                      | a non-2xx status with `{"error": "<shown to the person as it is>"}`; the page stays signed in |
 
 A backend must key the credential on the verified `(iss, sub)` of the session, never on anything in the body, refuse
 OAuth-client tokens (a `client_id` claim) so an AI app can't link or unlink for a person, keep its own allowlist of

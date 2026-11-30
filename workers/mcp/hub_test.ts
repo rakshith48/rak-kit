@@ -303,10 +303,12 @@ const HOLDING_SCHEMA = {
 /** A hub in front of grak, tempo and a Gather backend that has a credential for `linked` subs only. */
 function linkedHub(linked: Set<string>) {
   const gatherSaw: string[] = [];
+  const anyAppSaw: string[] = [];
   const handle = createHandler((url: string, init?: RequestInit) => {
     if (url === `${ISS}/.well-known/jwks.json`) return Promise.resolve(Response.json({ keys: [jwk] }));
     const auth = new Headers(init?.headers).get("Authorization") ?? "";
     const body = JSON.parse(String(init?.body));
+    anyAppSaw.push(url);
     const reply = (result: unknown) => Promise.resolve(Response.json({ jsonrpc: "2.0", id: body.id, result }));
     if (url !== LINKED[2].url) return reply({ tools: [{ name: "get_profile", inputSchema: { type: "object" } }] });
     gatherSaw.push(auth);
@@ -336,10 +338,10 @@ function linkedHub(linked: Set<string>) {
       }),
       linkedEnv,
     );
-  return { post, gatherSaw };
+  return { post, gatherSaw, anyAppSaw };
 }
 
-Deno.test("an app with nothing for a person lists no tools for them, without an error, and the others still list", async () => {
+Deno.test("an app's empty list for a person (nothing linked) leaves its tools out without an error; the others still list", async () => {
   const { post } = linkedHub(new Set(["rak"]));
   const names = async (sub: string) =>
     (await (await post(rpc(1, "tools/list"), await signed({ sub }))).json()).result.tools.map((t: Tool) => t.name);
@@ -373,7 +375,7 @@ Deno.test("each request reaches an app with that caller's own token and no one e
 });
 
 Deno.test("a forged, mismatched or session token never reaches an app", async () => {
-  const { post, gatherSaw } = linkedHub(new Set(["rak"]));
+  const { post, gatherSaw, anyAppSaw } = linkedHub(new Set(["rak"]));
   const real = await signed({ sub: "test-user" });
   const [head, , sig] = real.split(".");
   const swapped = `${head}.${
@@ -396,6 +398,7 @@ Deno.test("a forged, mismatched or session token never reaches an app", async ()
     }
   }
   assertEquals(gatherSaw, []);
+  assertEquals(anyAppSaw, [], "no app at all was called");
 });
 
 Deno.test("write tools keep their schema and annotations through the hub", async () => {

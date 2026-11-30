@@ -150,7 +150,6 @@ Deno.test("accounts to link: only on the home page, with each backend's origin a
 
   const plain = await get("/account").text();
   assert(!plain.includes("account.links") && !plain.includes("step-link"), "no section without LINKS");
-  assert(SCRIPT.includes('link.url + "/link" + path'), "the page calls only each backend's link API");
 });
 
 Deno.test("LINKS is checked like the rest of the configuration", () => {

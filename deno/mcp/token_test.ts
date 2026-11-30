@@ -125,6 +125,27 @@ Deno.test("concurrent first requests share one key fetch and all verify", async 
   assertEquals(fetched.length, 1);
 });
 
+Deno.test("concurrent first requests during a failing key fetch all get a transient refusal, from one fetch", async () => {
+  const a = await keypair("a1");
+  let fetches = 0;
+  const verify = createTokenVerifier({
+    issuers: [{ issuer: A }],
+    now: () => NOW,
+    fetch: () => {
+      fetches++;
+      return Promise.resolve(new Response("down", { status: 503 }));
+    },
+  });
+  const tokens = await Promise.all([1, 2, 3].map((i) => sign(a, claims({ sub: `user-${i}` }))));
+  const outcomes = await Promise.allSettled(tokens.map((t) => verify(t)));
+  for (const o of outcomes) {
+    assertEquals(o.status, "rejected");
+    assertEquals((o as PromiseRejectedResult).reason instanceof TokenError, true);
+    assertEquals(((o as PromiseRejectedResult).reason as TokenError).transient, true);
+  }
+  assertEquals(fetches, 1);
+});
+
 Deno.test("an unknown kid refetches once, then waits out a cooldown; a rotated key is picked up", async () => {
   const { a, jwks, fetched, verify, tick } = await setup();
   await verify(await sign(a, claims()));

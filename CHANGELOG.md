@@ -27,10 +27,10 @@ that account once on the account page, and the hub shows the app's tools only to
   person it has nothing for, and `serverInfo.version` is 0.9.0.
 
 ### Fixed
-- `deno/mcp/token.ts`: concurrent requests on a cold verifier all waited for the one JWKS fetch only if they arrived
-  more than 30 seconds after it began; the others were refused with "no key of the issuer matches the token's kid". A
-  cold hub isolate fanning in several requests at once could answer some with a 401. Every request now waits for a
-  fetch in flight. Apps that vendor `deno/mcp` should sync to 0.9.0.
+- `deno/mcp/token.ts`: only the request that started a key fetch waited for it. Requests arriving while it ran were
+  refused with "no key of the issuer matches the token's kid", because the refetch cooldown counts from the fetch's
+  start, so a cold hub isolate taking several requests at once answered all but one with a 401. Every request now waits
+  for a fetch in flight. Apps that vendor `deno/mcp` should sync to 0.9.0.
 - `deno/mcp/token.ts` type-checks against `@cloudflare/workers-types` as well as Deno's DOM types (WebCrypto
   parameter types are taken from `crypto.subtle`'s own signatures).
 

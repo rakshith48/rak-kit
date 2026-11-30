@@ -302,27 +302,39 @@ async function linkApi(link, path, opts) {
   const s = session();
   if (!s) {
     const e = new Error("signed out");
-    e.status = 401;
+    e.signedOut = true;
     throw e;
   }
-  const res = await fetch(link.url + "/link" + path, {
-    method: o.method || "GET",
-    headers: { Authorization: "Bearer " + s.access_token, "Content-Type": "application/json" },
-    body: o.body ? JSON.stringify(o.body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(link.url + "/link" + path, {
+      method: o.method || "GET",
+      headers: { Authorization: "Bearer " + s.access_token, "Content-Type": "application/json" },
+      body: o.body ? JSON.stringify(o.body) : undefined,
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch {
+    throw new Error(link.name + " didn't answer");
+  }
   let data = null;
   try { data = await res.json(); } catch { data = null; }
   if (!res.ok) {
-    const e = new Error((data && data.error) || "HTTP " + res.status);
+    // The session itself is checked above; a 401 here is this backend refusing it, which signing
+    // in again on this page wouldn't fix, so the page keeps its session and shows the reason.
+    const e = new Error(res.status === 401
+      ? link.name + " didn't accept your sign-in (" + ((data && data.error) || "401") + ")"
+      : (data && data.error) || "HTTP " + res.status);
     e.status = res.status;
     throw e;
   }
   return data || {};
 }
 
+let linksRun = 0;
 async function loadLinks(s) {
   const list = $("links");
   if (!list) return;
+  const run = ++linksRun;
   error("links-error", "");
   list.replaceChildren();
   for (const link of LINKS) {
@@ -345,13 +357,12 @@ async function loadLinks(s) {
     try {
       state = await linkApi(link, "");
     } catch (e) {
-      if (e.status === 401) {
-        forget();
-        return show("step-email");
-      }
+      if (run !== linksRun) return;
+      if (e.signedOut) return show("step-email");
       status.textContent = "Couldn't check (" + e.message + "). Reload the page to try again.";
       continue;
     }
+    if (run !== linksRun) return;
     if (state.linked) {
       status.textContent = state.account ? "Linked as " + state.account : "Linked";
       button.className = "danger";
@@ -392,11 +403,12 @@ function startLink(link) {
   show("step-link");
 }
 
-async function sendLink() {
-  const button = $("link-send");
-  const email = $("link-email").value.trim();
-  error("link-email-error", "");
-  if (!email) return error("link-email-error", "Enter the email you sign in to " + linking.name + " with.");
+async function sendLink(where) {
+  const button = where === "link-paste-error" ? $("link-resend") : $("link-send");
+  const label = button.textContent;
+  const email = where === "link-paste-error" ? $("link-sent-to").textContent : $("link-email").value.trim();
+  error(where, "");
+  if (!email) return error(where, "Enter the email you sign in to " + linking.name + " with.");
   busy(button, true, "Sending…");
   try {
     await linkApi(linking, "/send", { method: "POST", body: { email } });
@@ -405,13 +417,10 @@ async function sendLink() {
     $("link-paste-form").hidden = false;
     $("link-paste").focus();
   } catch (e) {
-    if (e.status === 401) {
-      forget();
-      return show("step-email");
-    }
-    error("link-email-error", e.message);
+    if (e.signedOut) return show("step-email");
+    error(where, e.message);
   } finally {
-    busy(button, false, "Email me a sign-in link");
+    busy(button, false, label);
   }
 }
 
@@ -514,9 +523,9 @@ $("different-email").addEventListener("click", () => show("step-email"));
 if ($("link-email-form")) {
   $("link-email-form").addEventListener("submit", (event) => {
     event.preventDefault();
-    sendLink().catch(failed);
+    sendLink("link-email-error").catch(failed);
   });
-  $("link-resend").addEventListener("click", () => sendLink().catch(failed));
+  $("link-resend").addEventListener("click", () => sendLink("link-paste-error").catch(failed));
   $("link-paste-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const button = $("link-finish");
@@ -527,18 +536,21 @@ if ($("link-email-form")) {
         method: "POST",
         body: { email: $("link-sent-to").textContent, link: $("link-paste").value.trim() },
       });
+      $("link-paste").value = "";
       await loadHome();
     } catch (e) {
-      if (e.status === 401) {
-        forget();
-        return show("step-email");
-      }
+      if (e.signedOut) return show("step-email");
       error("link-paste-error", e.message);
     } finally {
       busy(button, false, "Link");
     }
   });
-  for (const id of ["link-cancel", "link-cancel-2"]) $(id).addEventListener("click", () => loadHome().catch(failed));
+  for (const id of ["link-cancel", "link-cancel-2"]) {
+    $(id).addEventListener("click", () => {
+      $("link-paste").value = "";
+      loadHome().catch(failed);
+    });
+  }
 }
 for (const id of ["switch-account", "sign-out"]) {
   const el = $(id);

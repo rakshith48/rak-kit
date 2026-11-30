@@ -65,8 +65,8 @@ on:
         default: "2.116.0"
       dry-run:
         description: >-
-          Check the token and print every command the deploy would run, then stop: lists the
-          project's functions (and migrations) and changes nothing.
+          Check the token and print every command the deploy would run instead of running it:
+          lists the project's functions (and migrations), runs the MCP check, changes nothing.
         required: false
         type: boolean
         default: false
@@ -169,7 +169,7 @@ jobs:
       # protected-resource metadata. With JWT verification on, the gateway answers 401 itself with
       # no such header, so this also proves the function deployed with verify_jwt off.
       - name: MCP answers unauthenticated discovery
-        if: inputs.mcp-function != '' && !inputs.dry-run
+        if: inputs.mcp-function != ''
         env:
           MCP_FUNCTION: ${{ inputs.mcp-function }}
         run: |

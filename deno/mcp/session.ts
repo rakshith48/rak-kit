@@ -56,7 +56,7 @@ export function createSessionCheck(options: SessionCheckOptions): CheckSession {
       });
       status = response.status;
       if (status === 401 || status === 403) {
-        const body = await response.json().catch(() => null);
+        const body = await response.json().catch(() => null) as { error_code?: unknown } | null;
         ended = typeof body?.error_code === "string" && body.error_code !== "";
       } else {
         await response.body?.cancel();

@@ -16,9 +16,15 @@ AI client ──OAuth (DCR, consent, token)──▶ identity project (Supabase 
 - **Discovery** follows RFC 9728. A request without a token gets a 401 whose `WWW-Authenticate` names
   `/.well-known/oauth-protected-resource/mcp`, and that names the identity project as the authorization server. Client
   registration, consent and tokens are the identity project's.
-- **Tokens** must come from the identity issuer, be signed by its JWKS, and carry a `client_id` (an OAuth client's
-  token, not an app's own session). A refused token is a 401 the client answers by signing in again. A JWKS outage is a
-  503 with `Retry-After`, so clients don't throw a good credential away.
+- **Tokens** must come from the identity issuer, be signed by its JWKS (ES256 only), and carry a `client_id` (an OAuth
+  client's token, not an app's own session). Their session must also still be alive at the identity project
+  (`deno/mcp/session.ts`, asked at most once a minute per session), so an AI app the person disconnects on the account
+  page is refused within a minute, before any app is called. A refused token is a 401 the client answers by signing in
+  again. A JWKS or session-check outage is a 503 with `Retry-After`, so clients don't throw a good credential away.
+- **One app on its own**: `/mcp/<prefix>` serves that app's tools alone (same prefixed names), with its own
+  protected-resource metadata at `/.well-known/oauth-protected-resource/mcp/<prefix>`. Add it to an AI client as a
+  separate connector to keep an app's tools (a bank's, say) out of conversations that don't need them; `/mcp` keeps
+  serving every app.
 - **Nothing for a person** is an empty list, not an error. An app whose backend needs a person's own account with an
   outside service (linked once on the account page, `workers/account` "Linked accounts") should answer `tools/list` with
   no tools for anyone who hasn't linked it; that is the backend's rule, and the hub passes the empty list through, so
@@ -43,11 +49,12 @@ each app must still enforce its own rules: row-level security, its own write cap
 
 The registry and the issuer are deploy-time vars. They are never committed here, because this repo is public:
 
-| Var               | Value                                                                                            |
-| ----------------- | ------------------------------------------------------------------------------------------------ |
-| `APPS`            | `[{"prefix":"grak","name":"GRak Reader","url":"https://<ref>.supabase.co/functions/v1/mcp"}, …]` |
-| `IDENTITY_ISSUER` | `https://<identity-ref>.supabase.co/auth/v1`                                                     |
-| `PUBLIC_ORIGINS`  | optional: comma-separated https origins that proxy to the hub, for example the apps' web origin  |
+| Var                 | Value                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------ |
+| `APPS`              | `[{"prefix":"grak","name":"GRak Reader","url":"https://<ref>.supabase.co/functions/v1/mcp"}, …]` |
+| `IDENTITY_ISSUER`   | `https://<identity-ref>.supabase.co/auth/v1`                                                     |
+| `IDENTITY_ANON_KEY` | the identity project's publishable key: the session check sends it as `apikey`                   |
+| `PUBLIC_ORIGINS`    | optional: comma-separated https origins that proxy to the hub, for example the apps' web origin  |
 
 Behind a proxy (an external rewrite of `/mcp` and `/.well-known/oauth-protected-resource/*` on the apps' web origin),
 the hub sees its own host in `Host` and the client's in `X-Forwarded-Host`. When that forwarded host is one of
@@ -57,7 +64,8 @@ hub's own URL keeps working as before.
 
 ```sh
 deno task check                       # fmt, lint, type-check, unit tests
-npx wrangler deploy --var APPS:'[…]' --var IDENTITY_ISSUER:https://<ref>.supabase.co/auth/v1 [--var PUBLIC_ORIGINS:https://<web origin>]
+npx wrangler deploy --var APPS:'[…]' --var IDENTITY_ISSUER:https://<ref>.supabase.co/auth/v1 --var IDENTITY_ANON_KEY:… \
+  [--var PUBLIC_ORIGINS:https://<web origin>]
 ```
 
 The Worker runs on the free plan and makes no paid bindings. An app joins by adding an entry to `APPS`. Its MCP function

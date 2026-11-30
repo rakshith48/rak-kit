@@ -13,6 +13,18 @@ export interface Env {
   /** Optional: [{"prefix":"…","name":"…","url":"https://<backend origin>"}, …]: apps whose backend needs each
    *  person to link an account they hold with an outside service first (the link API in README.md). */
   LINKS?: string;
+  /** Optional, comma-separated: the https hosts (each with its subdomains) an AI app's consent may return to.
+   *  Exact hosts, no subdomains. Defaults to RETURN_HOSTS_DEFAULT. */
+  RETURN_HOSTS?: string;
+  /** Optional, comma-separated: custom app schemes (a desktop app's own, such as `cursor`) a consent may return to.
+   *  None by default. http on localhost is always allowed, for desktop apps. */
+  RETURN_SCHEMES?: string;
+}
+
+/** Where an AI app's consent may send the browser back to; any other app is refused before Allow is shown. */
+export interface Returns {
+  hosts: string[];
+  schemes: string[];
 }
 
 /** An app whose backend keeps a person's credential for an outside service, linked on the home page. */
@@ -21,6 +33,9 @@ export interface Link {
   name: string;
   /** The backend's https origin; the page calls <url>/link with the person's session. */
   url: string;
+  /** Optional plain words for what an AI app reaches through it, shown on the consent page
+   *  ("your bank transactions, balances and holdings"). */
+  data?: string;
 }
 
 export interface App {
@@ -44,9 +59,11 @@ export interface Config {
   brand: string;
   identity: Realm;
   links: Link[];
+  returns: Returns;
 }
 
 const NAME = /^[^<>"&\n]{1,60}$/;
+const DATA = /^[^<>"&\n]{1,120}$/;
 const KEY = /^[a-z][a-z0-9]{0,15}$/;
 const ORIGIN = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 
@@ -87,8 +104,53 @@ export function parseLinks(raw: string | undefined): Link[] {
     if (seen.has(link.prefix)) throw new Error("duplicate link prefix: " + link.prefix);
     seen.add(link.prefix);
     if (typeof link.name !== "string" || !NAME.test(link.name)) throw new Error("bad link name: " + link.prefix);
-    return { prefix: link.prefix, name: link.name, url: origin(link.url, "link url for " + link.prefix) };
+    if (link.data !== undefined && (typeof link.data !== "string" || !DATA.test(link.data))) {
+      throw new Error("bad link data: " + link.prefix);
+    }
+    return {
+      prefix: link.prefix,
+      name: link.name,
+      url: origin(link.url, "link url for " + link.prefix),
+      ...(link.data ? { data: link.data } : {}),
+    };
   });
+}
+
+/** The hosts known AI apps' OAuth callbacks return to. */
+export const RETURN_HOSTS_DEFAULT: readonly string[] = [
+  "claude.ai",
+  "claude.com",
+  "chatgpt.com",
+  "capy.ai",
+  "agent.meta.ai",
+];
+
+const HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+const SCHEME = /^[a-z][a-z0-9+.-]{1,30}$/;
+const NOT_APP_SCHEMES = new Set([
+  "http",
+  "https",
+  "javascript",
+  "data",
+  "vbscript",
+  "file",
+  "blob",
+  "about",
+  "filesystem",
+]);
+
+const list = (raw: string | undefined) => (raw ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+
+export function parseReturns(hosts: string | undefined, schemes: string | undefined): Returns {
+  const h = hosts?.trim() ? list(hosts) : [...RETURN_HOSTS_DEFAULT];
+  for (const host of h) if (!HOST.test(host)) throw new Error("RETURN_HOSTS must be host names: " + host);
+  const s = list(schemes);
+  for (const scheme of s) {
+    if (!SCHEME.test(scheme) || NOT_APP_SCHEMES.has(scheme)) {
+      throw new Error("RETURN_SCHEMES must be app schemes: " + scheme);
+    }
+  }
+  return { hosts: h, schemes: s };
 }
 
 export function parseConfig(env: Env): Config {
@@ -100,5 +162,5 @@ export function parseConfig(env: Env): Config {
     anonKey: anonKey(env.IDENTITY_ANON_KEY, "IDENTITY_ANON_KEY"),
     apps: parseApps(env.APPS),
   };
-  return { brand, identity, links: parseLinks(env.LINKS) };
+  return { brand, identity, links: parseLinks(env.LINKS), returns: parseReturns(env.RETURN_HOSTS, env.RETURN_SCHEMES) };
 }

@@ -3,6 +3,48 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.10.0 (2026-11-30)
+
+The account pages connect only known AI apps and say plainly what a connection grants; each linked account is switched
+on per AI app; the hub serves a token only while its session lives; the verifier accepts ES256 only.
+
+### Breaking
+
+- `deno/mcp/token.ts` verifies ES256 only. RS256 (and PS256, HS256) tokens are refused with "the token isn't signed
+  with ES256", and RSA keys in a JWKS are never loaded. Supabase Auth signs with ES256, so nothing changes for its
+  tokens. Apps that vendor `deno/mcp`: sync to 0.10.0.
+- `workers/mcp` needs `IDENTITY_ANON_KEY` (the identity project's publishable key). Add `--var IDENTITY_ANON_KEY:…` to
+  its deploy.
+- The link API (`workers/account` README, "Linked accounts") gains `GET/POST/DELETE /link/clients`: a backend in
+  `LINKS` serves its tools only to the AI apps the person switched on, and the home page lists a switch per app.
+
+### Added
+
+- `deno/mcp/session.ts`: `createSessionCheck` asks the issuer whether a verified token's session is still alive,
+  caching each answer for 60 s. Only Auth's own 401/403 (with an `error_code`, such as `session_not_found`) ends a
+  session; the gateway's 401 for a wrong apikey is a transient failure.
+- `workers/mcp`: every token's session must still be alive at the identity project (a disconnected AI app is refused
+  within a minute, before any app is called). `/mcp/<prefix>` serves one app alone, with its own protected-resource
+  metadata at `/.well-known/oauth-protected-resource/mcp/<prefix>`.
+- `workers/account`: optional `RETURN_HOSTS` (exact hosts, no subdomains; defaults to `RETURN_HOSTS_DEFAULT`:
+  claude.ai, claude.com, chatgpt.com, capy.ai, agent.meta.ai) and `RETURN_SCHEMES`. Allow is offered only when an AI
+  app returns to https on one of those hosts, to this computer over http, or to one of those schemes; any other request gets a step
+  saying the app isn't one this page connects, and the consent API isn't called. `LINKS` entries take optional `data`,
+  plain words for what an AI app reaches through them.
+- Tests that run the page script itself against a DOM (linkedom) with a fake identity project and link backend.
+
+### Changed
+
+- The consent step's headline is the address the AI app returns to; the app's self-chosen name is shown as such. It
+  lists what a consent grants in plain words, including a linked account (once switched on for that app).
+- A sign-in link the browser didn't ask for, landing on the consent page, drops the connection request with it.
+- Home page: "Disconnecting stops the app within a minute." (true wherever the session is checked; see the
+  `workers/account` README). Disconnect switches linked accounts off for the app first.
+- A sign-in link is adopted only for the connection request it was asked on.
+- The code field has no six-dot placeholder; it takes 6 to 10 digits as before.
+- `RakAuth`: `FileSessionStore` (and `AppGroupFileSessionStore`) mark their directory as excluded from backups on
+  Apple platforms. Tests cover 6-, 8- and 10-digit codes and refuse 11 before any request.
+
 ## 0.9.1 (2026-11-30)
 
 The identity project's sign-in code and email limits, tightened.

@@ -9,6 +9,7 @@ export {
   type VerifierOptions,
   type VerifyToken,
 } from "./token.ts";
+export { type CheckSession, createSessionCheck, type SessionCheckOptions } from "./session.ts";
 export {
   AI_CLIENT_HOSTS,
   corsHeaders,

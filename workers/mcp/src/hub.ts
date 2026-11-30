@@ -19,10 +19,14 @@ export interface Config {
   identityIssuer: string;
   /** Origins that proxy to the hub (an external rewrite on the apps' web origin), from PUBLIC_ORIGINS. */
   publicOrigins: string[];
+  /** The identity project's publishable key: the hub asks it whether a token's session is still alive. */
+  identityAnonKey: string;
 }
 
-/** Reads the deploy-time configuration (Worker vars APPS and IDENTITY_ISSUER); throws on anything off. */
-export function parseConfig(env: { APPS?: string; IDENTITY_ISSUER?: string; PUBLIC_ORIGINS?: string }): Config {
+/** Reads the deploy-time configuration (Worker vars APPS, IDENTITY_ISSUER, IDENTITY_ANON_KEY); throws on anything off. */
+export function parseConfig(
+  env: { APPS?: string; IDENTITY_ISSUER?: string; IDENTITY_ANON_KEY?: string; PUBLIC_ORIGINS?: string },
+): Config {
   const apps = JSON.parse(env.APPS ?? "[]") as App[];
   if (!Array.isArray(apps) || !apps.length) throw new Error("APPS must list at least one app");
   const seen = new Set<string>();
@@ -43,7 +47,22 @@ export function parseConfig(env: { APPS?: string; IDENTITY_ISSUER?: string; PUBL
       throw new Error(`PUBLIC_ORIGINS must be https origins: ${origin}`);
     }
   }
-  return { apps, identityIssuer, publicOrigins };
+  const identityAnonKey = env.IDENTITY_ANON_KEY ?? "";
+  if (!/^[A-Za-z0-9._-]{20,}$/.test(identityAnonKey)) {
+    throw new Error("IDENTITY_ANON_KEY must be the identity project's publishable key");
+  }
+  return { apps, identityIssuer, publicOrigins, identityAnonKey };
+}
+
+/**
+ * The apps an endpoint serves: /mcp serves every app; /mcp/<prefix> serves that app alone, so an AI
+ * client can connect one app as its own connector (a bank's tools only where they're wanted).
+ */
+export function appsFor(apps: App[], path: string): App[] | null {
+  if (path === "/mcp") return apps;
+  const match = /^\/mcp\/([a-z][a-z0-9]{0,15})$/.exec(path);
+  const app = match && apps.find((a) => a.prefix === match[1]);
+  return app ? [app] : null;
 }
 
 /**
@@ -113,7 +132,7 @@ export function initializeResult(apps: App[], requested: unknown) {
   return {
     protocolVersion: PROTOCOL_VERSIONS.includes(String(requested)) ? String(requested) : PROTOCOL_VERSIONS[0],
     capabilities: { tools: { listChanged: false } },
-    serverInfo: { name: "rak", title: "Rak's apps", version: "0.9.0" },
+    serverInfo: { name: "rak", title: "Rak's apps", version: "0.10.0" },
     instructions: "Tools from each of Rak's apps, named <app>_<tool>: " +
       apps.map((a) => `${a.prefix}_ for ${a.name}`).join(", ") +
       ". An app lists no tools for a person it has nothing for. Each app keeps its own limits; an error names the app" +

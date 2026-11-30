@@ -2,14 +2,19 @@
 // registry and the identity issuer are deploy-time vars, never in this repo:
 //   APPS             [{"prefix":"grak","name":"GRak Reader","url":"https://<ref>.supabase.co/functions/v1/mcp"}, …]
 //   IDENTITY_ISSUER  https://<identity-ref>.supabase.co/auth/v1
+//   IDENTITY_ANON_KEY  its publishable key, to ask whether a token's session is still alive
 //
-// Routes: the protected-resource metadata (RFC 9728) at /.well-known/oauth-protected-resource[/mcp]
-// and /mcp/.well-known/oauth-protected-resource; POST /mcp for JSON-RPC. Dynamic client
-// registration, consent and tokens are the identity project's, so the hub has no OAuth code.
+// Routes: POST /mcp for JSON-RPC to every app, POST /mcp/<prefix> for one app alone, and their
+// protected-resource metadata (RFC 9728) at /.well-known/oauth-protected-resource/mcp[/<prefix>]
+// (and, for /mcp, /.well-known/oauth-protected-resource and /mcp/.well-known/oauth-protected-resource).
+// Dynamic client registration, consent and tokens are the identity project's, so the hub has no
+// OAuth code; a token is served only while its session is alive at the identity project.
 
 import {
   bearer,
+  type CheckSession,
   corsHeaders,
+  createSessionCheck,
   createTokenVerifier,
   metadataPreflight,
   originAllowed,
@@ -20,6 +25,7 @@ import {
 } from "../../../deno/mcp/mod.ts";
 import {
   type App,
+  appsFor,
   type Config,
   initializeResult,
   type JsonRpcId,
@@ -39,16 +45,20 @@ import {
 export interface Env {
   APPS?: string;
   IDENTITY_ISSUER?: string;
+  IDENTITY_ANON_KEY?: string;
   PUBLIC_ORIGINS?: string;
 }
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
-const METADATA_PATHS = new Set([
-  "/.well-known/oauth-protected-resource",
-  "/.well-known/oauth-protected-resource/mcp",
-  "/mcp/.well-known/oauth-protected-resource",
-]);
+/** The endpoint a protected-resource metadata path describes (RFC 9728 puts the resource's path after the well-known part). */
+function metadataFor(path: string): string | null {
+  if (path === "/.well-known/oauth-protected-resource" || path === "/mcp/.well-known/oauth-protected-resource") {
+    return "/mcp";
+  }
+  const prefix = "/.well-known/oauth-protected-resource";
+  return path.startsWith(prefix + "/mcp") ? path.slice(prefix.length) : null;
+}
 const LIST_TIMEOUT_MS = 15_000;
 const CALL_TIMEOUT_MS = 60_000;
 const MAX_BODY_BYTES = 1_000_000;
@@ -57,9 +67,9 @@ const log = (stage: string, data: Record<string, unknown>) =>
   console.log(JSON.stringify({ fn: "rak-mcp", stage, ...data }));
 
 export function createHandler(fetcher: Fetch = (input, init) => fetch(input, init)) {
-  let cached: { key: string; config: Config; verify: VerifyToken } | undefined;
+  let cached: { key: string; config: Config; verify: VerifyToken; alive: CheckSession } | undefined;
   const setup = (env: Env) => {
-    const key = `${env.APPS}|${env.IDENTITY_ISSUER}|${env.PUBLIC_ORIGINS}`;
+    const key = `${env.APPS}|${env.IDENTITY_ISSUER}|${env.IDENTITY_ANON_KEY}|${env.PUBLIC_ORIGINS}`;
     if (cached?.key !== key) {
       const config = parseConfig(env);
       cached = {
@@ -70,6 +80,7 @@ export function createHandler(fetcher: Fetch = (input, init) => fetch(input, ini
           requireClientId: true,
           fetch: fetcher,
         }),
+        alive: createSessionCheck({ issuer: config.identityIssuer, apiKey: config.identityAnonKey, fetch: fetcher }),
       };
     }
     return cached;
@@ -77,21 +88,23 @@ export function createHandler(fetcher: Fetch = (input, init) => fetch(input, ini
 
   return async function handle(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
-    if (url.pathname === "/mcp/") url.pathname = "/mcp";
-    const { config, verify } = setup(env);
+    const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, "") : url.pathname;
+    const { config, verify, alive } = setup(env);
     const origin = publicOrigin(url.origin, req.headers.get("X-Forwarded-Host"), config.publicOrigins);
-    const resource = `${origin}/mcp`;
-    const metadataUrl = `${origin}/.well-known/oauth-protected-resource/mcp`;
 
-    if (METADATA_PATHS.has(url.pathname)) {
+    const described = metadataFor(path);
+    if (described !== null) {
+      if (!appsFor(config.apps, described)) return Response.json({ error: "not found" }, { status: 404 });
       if (req.method === "OPTIONS") return metadataPreflight();
-      if (req.method === "GET") return protectedResourceMetadata(resource, [config.identityIssuer]);
+      if (req.method === "GET") return protectedResourceMetadata(origin + described, [config.identityIssuer]);
       return new Response(null, { status: 405, headers: { Allow: "GET, OPTIONS" } });
     }
-    if (url.pathname === "/") {
-      return Response.json({ mcp: resource });
+    if (path === "/") {
+      return Response.json({ mcp: `${origin}/mcp` });
     }
-    if (url.pathname !== "/mcp") return Response.json({ error: "not found" }, { status: 404 });
+    const apps = appsFor(config.apps, path);
+    if (!apps) return Response.json({ error: "not found" }, { status: 404 });
+    const metadataUrl = `${origin}/.well-known/oauth-protected-resource${path}`;
     if (req.method !== "POST") {
       return Response.json({ error: "POST JSON-RPC to this endpoint" }, { status: 405, headers: { Allow: "POST" } });
     }
@@ -102,7 +115,7 @@ export function createHandler(fetcher: Fetch = (input, init) => fetch(input, ini
     const token = bearer(req);
     if (!token) return unauthorized(metadataUrl);
     try {
-      await verify(token);
+      await alive(token, await verify(token));
     } catch (e) {
       if (!(e instanceof TokenError)) throw e;
       if (e.transient) {
@@ -140,12 +153,12 @@ export function createHandler(fetcher: Fetch = (input, init) => fetch(input, ini
 
     switch (message.method) {
       case "initialize":
-        return Response.json(ok(id, initializeResult(config.apps, message.params?.protocolVersion)));
+        return Response.json(ok(id, initializeResult(apps, message.params?.protocolVersion)));
       case "ping":
         return Response.json(ok(id, {}));
       case "tools/list": {
         if (message.params?.cursor) return Response.json(ok(id, { tools: [] }));
-        const lists = await Promise.all(config.apps.map(async (app) => {
+        const lists = await Promise.all(apps.map(async (app) => {
           try {
             const tools: Tool[] = [];
             let cursor: unknown;
@@ -169,7 +182,7 @@ export function createHandler(fetcher: Fetch = (input, init) => fetch(input, ini
         return Response.json(ok(id, { tools: lists.flat() }));
       }
       case "tools/call": {
-        const target = route(config.apps, message.params?.name);
+        const target = route(apps, message.params?.name);
         if (!target) return Response.json(rpcError(id, -32602, `unknown tool: ${String(message.params?.name)}`));
         const reply = await upstream(
           target.app,

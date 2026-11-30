@@ -45,7 +45,16 @@ const text = (status: number, body: string, extra: Record<string, string> = {}) 
 export function createHandler() {
   let cached: { key: string; config: Config } | undefined;
   const setup = (env: Env) => {
-    const key = [env.IDENTITY_URL, env.IDENTITY_ANON_KEY, env.BRAND, env.APPS, env.LINKS].join("|");
+    const key = [
+      env.IDENTITY_URL,
+      env.IDENTITY_ANON_KEY,
+      env.BRAND,
+      env.APPS,
+      env.LINKS,
+      env.RETURN_HOSTS,
+      env.RETURN_SCHEMES,
+    ]
+      .join("|");
     if (cached?.key !== key) cached = { key, config: parseConfig(env) };
     return cached.config;
   };
@@ -62,12 +71,12 @@ export function createHandler() {
       new Response(
         req.method === "HEAD"
           ? null
-          : renderPage({ mode, realm, brand: config.brand, base: BASE, links: config.links }),
+          : renderPage({ mode, realm, brand: config.brand, base: BASE, links: config.links, returns: config.returns }),
         {
           headers: {
             ...securityHeaders(
               "text/html; charset=utf-8",
-              [new URL(realm.url).origin, ...(mode === "home" ? config.links.map((l) => l.url) : [])].join(" "),
+              [new URL(realm.url).origin, ...config.links.map((l) => l.url)].join(" "),
             ),
             "Cache-Control": "no-store",
           },

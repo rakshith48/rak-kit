@@ -3,7 +3,9 @@ import Foundation
 /// The session as files in a directory: for an app and its extensions sharing an App Group
 /// container, or wherever the Keychain isn't usable. Files are written atomically and, on
 /// iPhone and Watch, readable after the first unlock. Elsewhere (a Mac or Linux tool) the
-/// directory is created 0700 and the files 0600, so other users can't read the tokens.
+/// directory is created 0700 and the files 0600, so other users can't read the tokens. On Apple
+/// platforms the directory is excluded from backups, so a device or computer backup never
+/// carries a live refresh token.
 public struct FileSessionStore: SessionStore {
   public let directory: URL
 
@@ -38,6 +40,12 @@ public struct FileSessionStore: SessionStore {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         try data.write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+      #endif
+      #if canImport(Darwin)
+        var excluded = URLResourceValues()
+        excluded.isExcludedFromBackup = true
+        var folder = directory
+        try folder.setResourceValues(excluded)
       #endif
     } catch {
       throw AuthError(.storage, serverMessage: "write failed")

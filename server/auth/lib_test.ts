@@ -45,6 +45,26 @@ Deno.test("a profile becomes the auth keys it manages, with the sender domain as
   assertEquals("smtp_pass" in config, false);
 });
 
+Deno.test("verify rate, email spacing and password-change code are set only when the profile names them", () => {
+  const without = desiredConfig(profile, { senderDomain: "mail.example.test" }, read);
+  assertEquals("rate_limit_verify" in without, false);
+  assertEquals("smtp_max_frequency" in without, false);
+  assertEquals("security_update_password_require_reauthentication" in without, false);
+  const config = desiredConfig(
+    { ...profile, verifiesPerFiveMinutes: 15, secondsBetweenEmails: 180, passwordChangeNeedsCode: true },
+    { senderDomain: "mail.example.test" },
+    read,
+  );
+  assertEquals(config.rate_limit_verify, 15);
+  assertEquals(config.smtp_max_frequency, 180);
+  assertEquals(config.security_update_password_require_reauthentication, true);
+  const captured = profileFrom("demo", config, "mail.example.test").profile;
+  assertEquals(
+    [captured.verifiesPerFiveMinutes, captured.secondsBetweenEmails, captured.passwordChangeNeedsCode],
+    [15, 180, true],
+  );
+});
+
 Deno.test("a bad domain or OTP length is refused", () => {
   assertThrows(() => desiredConfig(profile, { senderDomain: "not a domain" }, read));
   assertThrows(() => desiredConfig({ ...profile, otpLength: 4 }, { senderDomain: "example.test" }, read));

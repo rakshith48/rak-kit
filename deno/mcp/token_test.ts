@@ -10,10 +10,11 @@ const b64 = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const enc = (v: unknown) => b64(new TextEncoder().encode(JSON.stringify(v)));
 
-async function keypair(kid: string, alg: "ES256" | "RS256" = "ES256") {
+async function keypair(kid: string, alg: "ES256" | "RS256" | "PS256" = "ES256") {
+  const rsa = { modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" };
   const params = alg === "ES256"
     ? { name: "ECDSA", namedCurve: "P-256" }
-    : { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" };
+    : { name: alg === "RS256" ? "RSASSA-PKCS1-v1_5" : "RSA-PSS", ...rsa };
   const pair = await crypto.subtle.generateKey(params, true, ["sign", "verify"]) as CryptoKeyPair;
   const jwk = { ...await crypto.subtle.exportKey("jwk", pair.publicKey), kid, alg, use: "sig" };
   return { kid, alg, jwk, privateKey: pair.privateKey };
@@ -23,7 +24,11 @@ type Pair = Awaited<ReturnType<typeof keypair>>;
 
 async function sign(key: Pair, claims: Record<string, unknown>, header: Record<string, unknown> = {}) {
   const input = `${enc({ alg: key.alg, kid: key.kid, typ: "JWT", ...header })}.${enc(claims)}`;
-  const algo = key.alg === "ES256" ? { name: "ECDSA", hash: "SHA-256" } : { name: "RSASSA-PKCS1-v1_5" };
+  const algo = key.alg === "ES256"
+    ? { name: "ECDSA", hash: "SHA-256" }
+    : key.alg === "RS256"
+    ? { name: "RSASSA-PKCS1-v1_5" }
+    : { name: "RSA-PSS", saltLength: 32 };
   const sig = new Uint8Array(await crypto.subtle.sign(algo, key.privateKey, new TextEncoder().encode(input)));
   return `${input}.${b64(sig)}`;
 }
@@ -40,7 +45,7 @@ const claims = (over: Record<string, unknown> = {}) => ({
 
 async function setup(opts: { requireClientId?: boolean } = {}) {
   const a = await keypair("a1");
-  const b = await keypair("b1", "RS256");
+  const b = await keypair("b1");
   const jwks: Record<string, unknown[]> = { [A]: [a.jwk], [B]: [b.jwk] };
   const fetched: string[] = [];
   let clock = NOW;
@@ -59,7 +64,7 @@ async function setup(opts: { requireClientId?: boolean } = {}) {
 
 const refused = (p: Promise<unknown>, reason: string) => assertRejects(() => p, TokenError, reason);
 
-Deno.test("accepts tokens from each trusted issuer, ES256 and RS256", async () => {
+Deno.test("accepts ES256 tokens from each trusted issuer", async () => {
   const { a, b, verify, fetched } = await setup();
   assertEquals((await verify(await sign(a, claims()))).sub, SUB);
   assertEquals((await verify(await sign(b, claims({ iss: B, aud: ["authenticated", "x"] })))).iss, B);
@@ -73,6 +78,18 @@ Deno.test("refuses an untrusted issuer without fetching anything", async () => {
   await refused(verify(await sign(a, claims({ iss: "https://evil.example.com/auth/v1" }))), "issuer isn't trusted");
   await refused(verify(await sign(a, claims({ iss: undefined }))), "issuer isn't trusted");
   assertEquals(fetched.length, 0);
+});
+
+Deno.test("refuses RS256 and PS256 even when the issuer's JWKS lists the matching RSA key", async () => {
+  const { a, jwks, fetched, verify } = await setup();
+  const rs = await keypair("r1", "RS256");
+  const ps = await keypair("p1", "PS256");
+  jwks[A] = [a.jwk, rs.jwk, ps.jwk, { ...rs.jwk, kid: "r-no-alg", alg: undefined }];
+  await refused(verify(await sign(rs, claims())), "isn't signed with ES256");
+  await refused(verify(await sign(ps, claims())), "isn't signed with ES256");
+  assertEquals(fetched.length, 0, "refused before any key is fetched");
+  await refused(verify(await sign(a, claims(), { kid: "r-no-alg" })), "no key of the issuer matches");
+  assertEquals((await verify(await sign(a, claims()))).sub, SUB, "the EC key in the same JWKS still verifies");
 });
 
 Deno.test("refuses a trusted iss and kid signed by another key", async () => {
@@ -91,9 +108,9 @@ Deno.test("refuses edited claims, HS256, no kid, a mismatched alg and malformed 
   const good = await sign(a, claims());
   const [h, , s] = good.split(".");
   await refused(verify(`${h}.${enc(claims({ sub: "someone-else" }))}.${s}`), "signature doesn't verify");
-  await refused(verify(`${enc({ alg: "HS256", kid: "a1" })}.${enc(claims())}.${s}`), "ES256 or RS256");
+  await refused(verify(`${enc({ alg: "HS256", kid: "a1" })}.${enc(claims())}.${s}`), "isn't signed with ES256");
   await refused(verify(`${enc({ alg: "ES256" })}.${enc(claims())}.${s}`), "no kid");
-  await refused(verify(`${enc({ alg: "RS256", kid: "a1" })}.${enc(claims())}.${s}`), "alg doesn't match");
+  await refused(verify(`${enc({ alg: "RS256", kid: "a1" })}.${enc(claims())}.${s}`), "isn't signed with ES256");
   await refused(verify("a.b"), "not a JWT");
   await refused(verify("%%.%%.%%"), "not a JWT");
   await refused(verify(`${h}.${s}.${s}`), "not a JWT");
@@ -213,7 +230,7 @@ Deno.test("refuses critical header parameters, a bad nbf, prototype names as alg
   await refused(verify(await sign(a, claims({ nbf: "soon" }))), "isn't valid yet");
   const s = (await sign(a, claims())).split(".")[2];
   for (const alg of ["constructor", "toString", "__proto__"]) {
-    await refused(verify(`${enc({ alg, kid: "a1" })}.${enc(claims())}.${s}`), "ES256 or RS256");
+    await refused(verify(`${enc({ alg, kid: "a1" })}.${enc(claims())}.${s}`), "isn't signed with ES256");
   }
   assertEquals(fetched.length, 1, "only the well-formed token fetched keys");
   await refused(verify("a".repeat(20_000)), "not a JWT");

@@ -1,7 +1,8 @@
 // rak-account: the account pages every app shares, served at /account on the apps' web origin (a
 // Vercel rewrite sends /account/* here) and on its own workers.dev URL.
 //
-//   /account                         sign in; your apps and the AI apps you've connected, with Disconnect
+//   /account                         sign in; your apps, accounts to link (LINKS) and the AI apps you've
+//                                    connected, with Disconnect
 //   /account/oauth/consent           the identity project's OAuth consent page (its authorization path)
 //   /account/assets/account.{js,css} the one script and stylesheet
 //   /account/<anything else>         redirects to /account (retired pages, such as Tempo's own
@@ -44,7 +45,7 @@ const text = (status: number, body: string, extra: Record<string, string> = {}) 
 export function createHandler() {
   let cached: { key: string; config: Config } | undefined;
   const setup = (env: Env) => {
-    const key = [env.IDENTITY_URL, env.IDENTITY_ANON_KEY, env.BRAND, env.APPS].join("|");
+    const key = [env.IDENTITY_URL, env.IDENTITY_ANON_KEY, env.BRAND, env.APPS, env.LINKS].join("|");
     if (cached?.key !== key) cached = { key, config: parseConfig(env) };
     return cached.config;
   };
@@ -58,12 +59,20 @@ export function createHandler() {
     const rest = pathname.slice(BASE.length).replace(/\/+$/, "");
 
     const page = (mode: Mode, realm: Realm) =>
-      new Response(req.method === "HEAD" ? null : renderPage({ mode, realm, brand: config.brand, base: BASE }), {
-        headers: {
-          ...securityHeaders("text/html; charset=utf-8", new URL(realm.url).origin),
-          "Cache-Control": "no-store",
+      new Response(
+        req.method === "HEAD"
+          ? null
+          : renderPage({ mode, realm, brand: config.brand, base: BASE, links: config.links }),
+        {
+          headers: {
+            ...securityHeaders(
+              "text/html; charset=utf-8",
+              [new URL(realm.url).origin, ...(mode === "home" ? config.links.map((l) => l.url) : [])].join(" "),
+            ),
+            "Cache-Control": "no-store",
+          },
         },
-      });
+      );
     const asset = (type: string, body: string) =>
       new Response(req.method === "HEAD" ? null : body, {
         headers: { ...securityHeaders(type), "Cache-Control": "public, max-age=300" },

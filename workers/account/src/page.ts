@@ -3,7 +3,7 @@
 // under a strict CSP (no inline script or style). The script talks only to the realm's Supabase
 // Auth REST API with its public anon key.
 
-import type { App, Realm } from "./config.ts";
+import type { App, Link, Realm } from "./config.ts";
 
 export type Mode = "home" | "consent";
 
@@ -79,11 +79,12 @@ h1 { font-size: 28px; line-height: 1.15; letter-spacing: -0.4px; font-weight: 65
 .sub { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
 .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 14px; overflow-wrap: anywhere; }
 a { color: var(--accent); }
-input {
+input, textarea {
   width: 100%; font: inherit; font-size: 17px; color: var(--ink); background: var(--surface);
   border: 1px solid var(--line); border-radius: 10px; padding: 13px 14px; outline: none;
 }
-input:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+textarea { font-size: 15px; resize: vertical; min-height: 96px; }
+input:focus-visible, textarea:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
 input.code { font-variant-numeric: tabular-nums; letter-spacing: 5px; font-size: 22px; text-align: center; }
 .actions { display: grid; gap: 10px; margin-top: 16px; }
 button {
@@ -106,18 +107,19 @@ const cfg = document.documentElement.dataset;
 const MODE = cfg.mode;
 const BASE = cfg.base;
 const APPS = JSON.parse(cfg.apps || "[]");
+const LINKS = JSON.parse(cfg.links || "[]");
 const KEY = "account.session." + cfg.realm;
 const params = new URLSearchParams(location.search);
 const authorizationId = params.get("authorization_id");
 const $ = (id) => document.getElementById(id);
-const STEPS = ["step-email", "step-code", "step-consent", "step-home", "step-done", "step-problem"];
+const STEPS = ["step-email", "step-code", "step-consent", "step-home", "step-link", "step-done", "step-problem"];
 
 function show(step) {
   for (const s of STEPS) {
     const el = $(s);
     if (el) el.hidden = s !== step;
   }
-  const focus = { "step-email": "email", "step-code": "code" }[step];
+  const focus = { "step-email": "email", "step-code": "code", "step-link": "link-email" }[step];
   if (focus) $(focus).focus();
 }
 function failed() {
@@ -290,7 +292,136 @@ async function loadHome() {
     list.append(li);
   }
   show("step-home");
-  await loadGrants(s);
+  await Promise.all([loadGrants(s), loadLinks(s)]);
+}
+
+// Accounts with an outside service that an app's backend keeps for this person (LINKS): the
+// backend's link API, called with this page's session, never with an AI app's token.
+async function linkApi(link, path, opts) {
+  const o = opts || {};
+  const s = session();
+  if (!s) {
+    const e = new Error("signed out");
+    e.signedOut = true;
+    throw e;
+  }
+  let res;
+  try {
+    res = await fetch(link.url + "/link" + path, {
+      method: o.method || "GET",
+      headers: { Authorization: "Bearer " + s.access_token, "Content-Type": "application/json" },
+      body: o.body ? JSON.stringify(o.body) : undefined,
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch {
+    throw new Error(link.name + " didn't answer");
+  }
+  let data = null;
+  try { data = await res.json(); } catch { data = null; }
+  if (!res.ok) {
+    // The session itself is checked above; a 401 here is this backend refusing it, which signing
+    // in again on this page wouldn't fix, so the page keeps its session and shows the reason.
+    const e = new Error(res.status === 401
+      ? link.name + " didn't accept your sign-in (" + ((data && data.error) || "401") + ")"
+      : (data && data.error) || "HTTP " + res.status);
+    e.status = res.status;
+    throw e;
+  }
+  return data || {};
+}
+
+let linksRun = 0;
+async function loadLinks(s) {
+  const list = $("links");
+  if (!list) return;
+  const run = ++linksRun;
+  error("links-error", "");
+  list.replaceChildren();
+  for (const link of LINKS) {
+    const li = document.createElement("li");
+    li.className = "row";
+    li.dataset.testid = "account.link." + link.prefix;
+    const text = document.createElement("div");
+    const name = document.createElement("div");
+    name.textContent = link.name;
+    const status = document.createElement("p");
+    status.className = "sub";
+    status.textContent = "Checking…";
+    text.append(name, status);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.hidden = true;
+    li.append(text, button);
+    list.append(li);
+    let state;
+    try {
+      state = await linkApi(link, "");
+    } catch (e) {
+      if (run !== linksRun) return;
+      if (e.signedOut) return show("step-email");
+      status.textContent = "Couldn't check (" + e.message + "). Reload the page to try again.";
+      continue;
+    }
+    if (run !== linksRun) return;
+    if (state.linked) {
+      status.textContent = state.account ? "Linked as " + state.account : "Linked";
+      button.className = "danger";
+      button.textContent = "Unlink";
+      button.dataset.testid = "account.unlink." + link.prefix;
+      button.onclick = async () => {
+        busy(button, true, "Unlinking…");
+        try {
+          await linkApi(link, "", { method: "DELETE" });
+          await loadLinks(s);
+        } catch (e) {
+          busy(button, false, "Unlink");
+          error("links-error", link.name + " wasn't unlinked (" + e.message + "). Try again.");
+        }
+      };
+    } else {
+      status.textContent = "Not linked. AI apps you connect can't use " + link.name + " until you link it.";
+      button.className = "quiet";
+      button.textContent = "Link";
+      button.dataset.testid = "account.startLink." + link.prefix;
+      button.onclick = () => startLink(link);
+    }
+    button.hidden = false;
+  }
+}
+
+let linking = null;
+function startLink(link) {
+  linking = link;
+  const s = session();
+  for (const id of ["link-name", "link-name-2", "link-name-3", "link-name-4"]) $(id).textContent = link.name;
+  $("link-email").value = (s && s.user && s.user.email) || "";
+  $("link-paste").value = "";
+  $("link-paste-form").hidden = true;
+  $("link-email-form").hidden = false;
+  error("link-email-error", "");
+  error("link-paste-error", "");
+  show("step-link");
+}
+
+async function sendLink(where) {
+  const button = where === "link-paste-error" ? $("link-resend") : $("link-send");
+  const label = button.textContent;
+  const email = where === "link-paste-error" ? $("link-sent-to").textContent : $("link-email").value.trim();
+  error(where, "");
+  if (!email) return error(where, "Enter the email you sign in to " + linking.name + " with.");
+  busy(button, true, "Sending…");
+  try {
+    await linkApi(linking, "/send", { method: "POST", body: { email } });
+    $("link-sent-to").textContent = email;
+    $("link-email-form").hidden = true;
+    $("link-paste-form").hidden = false;
+    $("link-paste").focus();
+  } catch (e) {
+    if (e.signedOut) return show("step-email");
+    error(where, e.message);
+  } finally {
+    busy(button, false, label);
+  }
 }
 
 async function loadGrants(s) {
@@ -389,6 +520,38 @@ $("code-form").addEventListener("submit", async (event) => {
 });
 
 $("different-email").addEventListener("click", () => show("step-email"));
+if ($("link-email-form")) {
+  $("link-email-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    sendLink("link-email-error").catch(failed);
+  });
+  $("link-resend").addEventListener("click", () => sendLink("link-paste-error").catch(failed));
+  $("link-paste-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = $("link-finish");
+    error("link-paste-error", "");
+    busy(button, true, "Linking…");
+    try {
+      await linkApi(linking, "", {
+        method: "POST",
+        body: { email: $("link-sent-to").textContent, link: $("link-paste").value.trim() },
+      });
+      $("link-paste").value = "";
+      await loadHome();
+    } catch (e) {
+      if (e.signedOut) return show("step-email");
+      error("link-paste-error", e.message);
+    } finally {
+      busy(button, false, "Link");
+    }
+  });
+  for (const id of ["link-cancel", "link-cancel-2"]) {
+    $(id).addEventListener("click", () => {
+      $("link-paste").value = "";
+      loadHome().catch(failed);
+    });
+  }
+}
 for (const id of ["switch-account", "sign-out"]) {
   const el = $(id);
   if (!el) continue;
@@ -446,10 +609,12 @@ export interface PageOptions {
   realm: Realm;
   brand: string;
   base: string;
+  /** Accounts to link on the home page; none by default. */
+  links?: Link[];
 }
 
 /** The HTML shell. Every value is attribute- or text-escaped; the script fills the rest in. */
-export function renderPage({ mode, realm, brand, base }: PageOptions): string {
+export function renderPage({ mode, realm, brand, base, links = [] }: PageOptions): string {
   const names = joinNames(realm.apps.map((a: App) => a.name));
   const b = escapeHtml(brand);
   const attrs = [
@@ -460,6 +625,7 @@ export function renderPage({ mode, realm, brand, base }: PageOptions): string {
     ["supabase-url", realm.url],
     ["anon-key", realm.anonKey],
     ["apps", JSON.stringify(realm.apps)],
+    ["links", JSON.stringify(mode === "home" ? links : [])],
   ].map(([k, v]) => "data-" + k + '="' + escapeHtml(v) + '"').join(" ");
   const consent = mode === "consent";
   return `<!doctype html>
@@ -541,12 +707,49 @@ ${
     <p class="lede">Signed in as <strong id="home-email" data-testid="account.homeEmail"></strong>.</p>
     <span class="label">Apps</span>
     <ul class="card" id="apps" data-testid="account.apps"></ul>
+${
+        links.length
+          ? `
+    <span class="label">Linked accounts</span>
+    <ul class="card" id="links" data-testid="account.links"></ul>
+    <p id="links-error" class="error" role="alert" hidden data-testid="account.linksError"></p>`
+          : ""
+      }
     <span class="label">Connected AI apps</span>
     <ul class="card" id="grants" data-testid="account.grants"></ul>
     <p id="grants-error" class="error" role="alert" hidden data-testid="account.grantsError"></p>
     <p class="note">Disconnecting stops the app at once from getting new access; what it already holds lasts up to an hour.</p>
     <div class="actions"><button id="sign-out" data-testid="account.signOut" class="secondary" type="button">Sign out</button></div>
+  </section>
+${
+        links.length
+          ? `
+  <section id="step-link" hidden aria-labelledby="link-title" data-testid="account.stepLink">
+    <h1 id="link-title">Link <span id="link-name"></span></h1>
+    <p class="lede">AI apps you connect can then use your <span id="link-name-2"></span> account as you. Sign in to it here once; this page never asks for a password.</p>
+    <form id="link-email-form" novalidate>
+      <label class="label" for="link-email"><span id="link-name-3"></span> email</label>
+      <input id="link-email" data-testid="account.linkEmail" type="email" autocomplete="email" inputmode="email" required>
+      <div class="actions">
+        <button id="link-send" data-testid="account.linkSend" class="primary" type="submit">Email me a sign-in link</button>
+        <button id="link-cancel" class="quiet" type="button">Cancel</button>
+      </div>
+      <p id="link-email-error" class="error" role="alert" hidden data-testid="account.linkEmailError"></p>
+    </form>
+    <form id="link-paste-form" hidden novalidate>
+      <p class="lede">A sign-in link is on its way to <strong id="link-sent-to" data-testid="account.linkSentTo"></strong>. In that email, <strong>press and hold</strong> (or right-click) the link, copy it, and paste it here within 10 minutes. Don't tap it: that may open the <span id="link-name-4"></span> app instead.</p>
+      <label class="label" for="link-paste">Sign-in link</label>
+      <textarea id="link-paste" data-testid="account.linkPaste" rows="4" required autocomplete="off" spellcheck="false"></textarea>
+      <div class="actions">
+        <button id="link-finish" data-testid="account.linkFinish" class="primary" type="submit">Link</button>
+        <button id="link-resend" class="quiet" type="button">Send a new link</button>
+        <button id="link-cancel-2" class="quiet" type="button">Cancel</button>
+      </div>
+      <p id="link-paste-error" class="error" role="alert" hidden data-testid="account.linkPasteError"></p>
+    </form>
   </section>`
+          : ""
+      }`
   }
 
   <section id="step-problem" hidden data-testid="account.stepProblem">

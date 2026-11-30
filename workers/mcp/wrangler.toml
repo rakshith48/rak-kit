@@ -4,6 +4,10 @@
 name = "rak-mcp"
 main = "src/index.ts"
 compatibility_date = "2026-11-01"
+# An app's MCP endpoint may be another Worker in the same account (on workers.dev or a zone of
+# ours). Without this flag the runtime refuses that fetch with error 1042; with it, the hub reaches
+# every app over the public internet, as it does Supabase.
+compatibility_flags = ["global_fetch_strictly_public"]
 workers_dev = true
 preview_urls = false
 

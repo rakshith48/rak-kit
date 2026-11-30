@@ -10,6 +10,17 @@ export interface Env {
   BRAND?: string;
   /** [{"prefix":"grak","name":"…","home":"/grak"}, …]: the apps one consent covers. */
   APPS?: string;
+  /** Optional: [{"prefix":"…","name":"…","url":"https://<backend origin>"}, …]: apps whose backend needs each
+   *  person to link an account they hold with an outside service first (the link API in README.md). */
+  LINKS?: string;
+}
+
+/** An app whose backend keeps a person's credential for an outside service, linked on the home page. */
+export interface Link {
+  prefix: string;
+  name: string;
+  /** The backend's https origin; the page calls <url>/link with the person's session. */
+  url: string;
 }
 
 export interface App {
@@ -32,6 +43,7 @@ export interface Realm {
 export interface Config {
   brand: string;
   identity: Realm;
+  links: Link[];
 }
 
 const NAME = /^[^<>"&\n]{1,60}$/;
@@ -66,6 +78,19 @@ export function parseApps(raw: string | undefined): App[] {
   });
 }
 
+export function parseLinks(raw: string | undefined): Link[] {
+  const links = JSON.parse(raw || "[]") as Link[];
+  if (!Array.isArray(links)) throw new Error("LINKS must be a list");
+  const seen = new Set<string>();
+  return links.map((link) => {
+    if (!KEY.test(link?.prefix ?? "")) throw new Error("bad link prefix: " + link?.prefix);
+    if (seen.has(link.prefix)) throw new Error("duplicate link prefix: " + link.prefix);
+    seen.add(link.prefix);
+    if (typeof link.name !== "string" || !NAME.test(link.name)) throw new Error("bad link name: " + link.prefix);
+    return { prefix: link.prefix, name: link.name, url: origin(link.url, "link url for " + link.prefix) };
+  });
+}
+
 export function parseConfig(env: Env): Config {
   const brand = String(env.BRAND ?? "").trim() || "Your apps";
   if (!NAME.test(brand)) throw new Error("BRAND must be a short plain name");
@@ -75,5 +100,5 @@ export function parseConfig(env: Env): Config {
     anonKey: anonKey(env.IDENTITY_ANON_KEY, "IDENTITY_ANON_KEY"),
     apps: parseApps(env.APPS),
   };
-  return { brand, identity };
+  return { brand, identity, links: parseLinks(env.LINKS) };
 }

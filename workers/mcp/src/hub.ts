@@ -113,10 +113,11 @@ export function initializeResult(apps: App[], requested: unknown) {
   return {
     protocolVersion: PROTOCOL_VERSIONS.includes(String(requested)) ? String(requested) : PROTOCOL_VERSIONS[0],
     capabilities: { tools: { listChanged: false } },
-    serverInfo: { name: "rak", title: "Rak's apps", version: "0.4.0" },
+    serverInfo: { name: "rak", title: "Rak's apps", version: "0.9.0" },
     instructions: "Tools from each of Rak's apps, named <app>_<tool>: " +
       apps.map((a) => `${a.prefix}_ for ${a.name}`).join(", ") +
-      ". Each app keeps its own limits; an error names the app it came from.",
+      ". An app lists no tools for a person it has nothing for. Each app keeps its own limits; an error names the app" +
+      " it came from.",
   };
 }
 

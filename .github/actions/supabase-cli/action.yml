@@ -1,0 +1,20 @@
+name: Supabase CLI
+description: >-
+  Installs the Supabase CLI pinned to a version, through supabase/setup-cli pinned to a commit
+  (`version: latest` asks the GitHub API for the newest release, and that unauthenticated call
+  hits its rate limit). Also puts `ci-supabase` on PATH: it runs a CLI command that pulls the local
+  stack's images (`ci-supabase db start`, `ci-supabase start -x studio,…`), trying ghcr.io, then
+  public.ecr.aws, then Docker Hub.
+inputs:
+  version:
+    description: Supabase CLI version.
+    required: false
+    default: "2.116.0"
+runs:
+  using: composite
+  steps:
+    - uses: supabase/setup-cli@46f7f98c7f948ad727d22c1e67fab04c223a0520 # v3.0.0
+      with:
+        version: ${{ inputs.version }}
+    - shell: bash
+      run: echo "$GITHUB_ACTION_PATH" >> "$GITHUB_PATH"

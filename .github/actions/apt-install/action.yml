@@ -1,0 +1,27 @@
+name: apt install
+description: >-
+  apt-get install with retries, falling back to the Azure Ubuntu mirror when archive.ubuntu.com or
+  security.ubuntu.com fails. Works on the runner (through sudo) and in a root container such as
+  swift:6.2.
+inputs:
+  packages:
+    description: Packages to install, separated by spaces.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        set -f
+        sudo=; [ "$(id -u)" = 0 ] || sudo=sudo
+        apt_install() {
+          $sudo apt-get -o Acquire::Retries=3 update -qq &&
+            $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $PACKAGES
+        }
+        apt_install || {
+          $sudo sed -i -E 's#http://(archive|security)\.ubuntu\.com#http://azure.archive.ubuntu.com#g' \
+            /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list 2>/dev/null || true
+          apt_install
+        }

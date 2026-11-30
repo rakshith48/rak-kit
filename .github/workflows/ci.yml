@@ -58,6 +58,47 @@ jobs:
         working-directory: workers/account
         run: deno task check
 
+  workflows:
+    name: Shared workflows and actions · actionlint + smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: actionlint (pinned, checksum checked; shellcheck from the runner)
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          set -euo pipefail
+          tgz="$RUNNER_TEMP/actionlint.tgz"
+          curl -sSfL --retry 3 -o "$tgz" \
+            "https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "$ACTIONLINT_SHA256  $tgz" | sha256sum -c -
+          tar xzf "$tgz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
+          shellcheck .github/actions/supabase-cli/ci-supabase
+      - id: paths
+        uses: ./.github/actions/changed-paths
+        with:
+          areas: |
+            actions: ^\.github/actions/
+            swift: \.swift$
+          always: ^\.github/workflows/ci\.yml$
+      - name: changed-paths gives JSON
+        env:
+          AREAS: ${{ steps.paths.outputs.areas }}
+          ACTIONS: ${{ fromJSON(steps.paths.outputs.areas).actions }}
+        run: |
+          echo "$AREAS" | jq -e 'has("actions") and has("swift")'
+          [[ $ACTIONS == true || $ACTIONS == false ]]
+      - uses: ./.github/actions/supabase-cli
+      - name: supabase-cli puts the pinned CLI and ci-supabase on PATH
+        run: |
+          supabase --version | grep -qx 2.116.0
+          command -v ci-supabase
+
   linux:
     name: Swift (Linux) · lint + test
     runs-on: ubuntu-latest

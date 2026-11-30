@@ -100,6 +100,21 @@ export function diff(current: Config, desired: Config): Change[] {
   return changes;
 }
 
+/** What still differs after an apply. The Management API can take about half a minute to show a PATCH, so it reads
+ * again every `delayMs` until the config matches or `attempts` reads are spent. */
+export async function settledDiff(
+  read: () => Promise<Config>,
+  desired: Config,
+  attempts = 7,
+  delayMs = 10_000,
+): Promise<Change[]> {
+  for (let attempt = 1;; attempt++) {
+    const left = diff(await read(), desired);
+    if (!left.length || attempt >= attempts) return left;
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+}
+
 function normalise(value: unknown): unknown {
   if (value === undefined || value === "") return null;
   if (typeof value === "string") return value.replace(/\r\n/g, "\n").replace(/\s+$/, "");

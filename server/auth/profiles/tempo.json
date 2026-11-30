@@ -2,7 +2,7 @@
   "name": "tempo",
   "sender": {
     "local": "tempo",
-    "name": "Tempo"
+    "name": "Fitness"
   },
   "smtp": {
     "host": "smtp.mailgun.org",
@@ -30,11 +30,11 @@
   },
   "templates": {
     "magic_link": {
-      "subject": "Your Tempo sign-in code",
+      "subject": "Your Fitness sign-in code",
       "file": "tempo/magic_link.html"
     },
     "confirmation": {
-      "subject": "Your Tempo sign-in code",
+      "subject": "Your Fitness sign-in code",
       "file": "tempo/confirmation.html"
     }
   }

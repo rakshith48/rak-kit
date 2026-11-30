@@ -3,6 +3,18 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## 0.10.1 (2026-11-30)
+
+The apps are shown to people as Reader and Fitness (formerly GRak Reader and Tempo).
+
+### Changed
+
+- `server/auth/templates/neutral/magic_link.html`: the shared sign-in email says "Sign in to Reader" or "Sign in to
+  Fitness". The sender stays "Rak Apps".
+- `server/auth/profiles/tempo.json` and `templates/tempo/`: Fitness in the sender name, subjects and copy.
+- `workers/mcp` docs: the `APPS` example names the app "Reader". The deployed hub and account pages take their names
+  from `APPS`, so the rename there is a deploy-time change.
+
 ## 0.10.0 (2026-11-30)
 
 The account pages connect only known AI apps and say plainly what a connection grants; each linked account is switched

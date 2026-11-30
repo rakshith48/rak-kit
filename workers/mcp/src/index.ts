@@ -1,6 +1,6 @@
 // rak-mcp: the one MCP server for every app. Deployed from this folder (wrangler.toml); the app
 // registry and the identity issuer are deploy-time vars, never in this repo:
-//   APPS             [{"prefix":"grak","name":"GRak Reader","url":"https://<ref>.supabase.co/functions/v1/mcp"}, …]
+//   APPS             [{"prefix":"grak","name":"Reader","url":"https://<ref>.supabase.co/functions/v1/mcp"}, …]
 //   IDENTITY_ISSUER  https://<identity-ref>.supabase.co/auth/v1
 //   IDENTITY_ANON_KEY  its publishable key, to ask whether a token's session is still alive
 //

@@ -30,7 +30,7 @@ runs:
           echo "append-only: skipped (no base commit)"
           exit 0
         fi
-        removed=$(git diff -U0 "$base" HEAD -- $FILES | grep '^-' | grep -v '^---' || true)
+        removed=$(git -c core.quotePath=false diff --no-renames -U0 "$base" HEAD -- $FILES | grep '^-' | grep -vE '^--- (a/|/dev/null)' || true)
         if [ -z "$removed" ]; then
           echo "append-only: OK ($FILES)"
           exit 0

@@ -3,12 +3,13 @@ description: >-
   Which areas of the repo a pull request or push touches, so a job can skip work it can't affect.
   A pull request compares GitHub's merge commit with its first parent (the base), a push compares
   the pushed range, and workflow_dispatch or an unreadable range (a new branch) counts as every
-  area. Needs a checkout with history (fetch-depth 0).
+  area. A rename counts as both paths. Needs a checkout with history (fetch-depth 0).
 inputs:
   areas:
     description: >-
       One area per line, "name: extended regex" matched against each changed path, for example
-      "functions: ^supabase/functions/". Names are letters, digits, - and _.
+      "functions: ^supabase/functions/". Names are letters, digits, - and _. A line without a name,
+      or a regex grep can't compile, fails the step rather than turning the area off.
     required: true
   always:
     description: A regex; a change to any matching path (usually the workflow itself) turns on every area.
@@ -16,7 +17,9 @@ inputs:
     default: ""
 outputs:
   areas:
-    description: 'JSON object of area name to true or false: fromJSON(steps.<id>.outputs.areas).<name>'
+    description: >-
+      JSON object of area name to true or false: fromJSON(steps.<id>.outputs.areas).<name>. A
+      misspelled name reads as empty, which skips the job, so copy names exactly.
     value: ${{ steps.filter.outputs.areas }}
 runs:
   using: composite
@@ -30,18 +33,26 @@ runs:
         BEFORE: ${{ github.event.before }}
         AFTER: ${{ github.sha }}
       run: |
+        valid() { local s=0; grep -qE -- "$1" </dev/null || s=$?; [ "$s" -le 1 ]; }
         if [ "$EVENT" = pull_request ]; then range="HEAD^1 HEAD"; else range="$BEFORE $AFTER"; fi
         if [ "$EVENT" = workflow_dispatch ]; then all=true; files=
-        elif files=$(git diff --name-only $range 2>/dev/null); then all=false; else all=true; fi
+        elif files=$(git -c core.quotePath=false diff --no-renames --name-only $range 2>/dev/null); then all=false; else all=true; fi
         printf '%s\n' "$files"
-        if [ "$all" = false ] && [ -n "$ALWAYS" ] && printf '%s\n' "$files" | grep -qE "$ALWAYS"; then all=true; fi
+        if [ -n "$ALWAYS" ]; then
+          valid "$ALWAYS" || { echo "::error::changed-paths: always is not a valid regex: $ALWAYS"; exit 1; }
+          if [ "$all" = false ] && grep -qE -- "$ALWAYS" <<< "$files"; then all=true; fi
+        fi
         json=
         while IFS= read -r line; do
           [ -n "${line// }" ] || continue
           name=${line%%:*}; regex=${line#*:}; regex=${regex# }
-          [[ $name =~ ^[A-Za-z0-9_-]+$ ]] || { echo "::error::changed-paths: bad area line: $line"; exit 1; }
-          if [ "$all" = true ] || printf '%s\n' "$files" | grep -qE "$regex"; then on=true; else on=false; fi
+          if [[ $line != *:* || ! $name =~ ^[A-Za-z0-9_-]+$ || -z $regex ]]; then
+            echo "::error::changed-paths: an area line must be \"name: regex\": $line"; exit 1
+          fi
+          valid "$regex" || { echo "::error::changed-paths: $name's regex is not valid: $regex"; exit 1; }
+          if [ "$all" = true ] || grep -qE -- "$regex" <<< "$files"; then on=true; else on=false; fi
           echo "$name=$on"
           json="$json${json:+,}\"$name\":$on"
         done <<< "$AREAS"
+        [ -n "$json" ] || { echo "::error::changed-paths: no areas given"; exit 1; }
         echo "areas={$json}" >> "$GITHUB_OUTPUT"

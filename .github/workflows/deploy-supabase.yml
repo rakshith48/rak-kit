@@ -40,8 +40,9 @@ on:
         default: ""
       no-verify-jwt:
         description: >-
-          Functions to deploy with --no-verify-jwt, space-separated. Leave empty when
-          supabase/config.toml sets verify_jwt per function.
+          Functions to deploy with --no-verify-jwt, separated by spaces or newlines; a name the
+          run doesn't deploy gets a warning. Leave empty when supabase/config.toml sets
+          verify_jwt per function.
         required: false
         type: string
         default: ""
@@ -85,11 +86,13 @@ jobs:
     name: Deploy
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The token goes only to the steps that call Supabase, never to checkout or setup-cli.
     env:
-      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_PROJECT_REF: ${{ inputs.project-ref }}
     steps:
       - name: Guard (secret present)
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: |
           if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
             echo "::error::the SUPABASE_ACCESS_TOKEN secret is empty: set the app's repository secret"
@@ -118,9 +121,14 @@ jobs:
           for n in ${REQUESTED:-$all}; do
             if [ -f "supabase/functions/$n/index.ts" ]; then deploy="$deploy $n"; else echo "::warning::skipping $n: no supabase/functions/$n/index.ts"; fi
           done
+          nvj=""
+          for n in $NO_VERIFY_JWT; do
+            if [[ " $deploy " == *" $n "* ]]; then nvj="$nvj $n"; else echo "::warning::no-verify-jwt names $n, which this run doesn't deploy"; fi
+          done
           echo "functions=${deploy# }" >> "$GITHUB_OUTPUT"
+          echo "no_verify_jwt=${nvj# }" >> "$GITHUB_OUTPUT"
           for fn in $deploy; do
-            flag=""; [[ " $NO_VERIFY_JWT " == *" $fn "* ]] && flag=" --no-verify-jwt"
+            flag=""; [[ " $nvj " == *" $fn "* ]] && flag=" --no-verify-jwt"
             echo "plan: supabase functions deploy $fn$flag --project-ref <ref> --use-api"
           done
           [ -n "$deploy" ] || echo "plan: no functions"
@@ -128,6 +136,7 @@ jobs:
       - name: Dry run (lists, changes nothing)
         if: inputs.dry-run
         env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           MIGRATIONS: ${{ inputs.migrations }}
         run: |
           set -euo pipefail
@@ -146,13 +155,16 @@ jobs:
       # migration with a wrong stamp): restamp it with supabase migration repair, then re-run.
       - name: Apply pending migrations
         if: inputs.migrations && !inputs.dry-run
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: supabase db push --include-all --yes --project-ref "$SUPABASE_PROJECT_REF"
 
       - name: Deploy functions
         if: steps.plan.outputs.functions != '' && !inputs.dry-run
         env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           FUNCTIONS: ${{ steps.plan.outputs.functions }}
-          NO_VERIFY_JWT: ${{ inputs.no-verify-jwt }}
+          NO_VERIFY_JWT: ${{ steps.plan.outputs.no_verify_jwt }}
         run: |
           set -euo pipefail
           for fn in $FUNCTIONS; do
@@ -163,6 +175,8 @@ jobs:
 
       - name: Show deployed versions
         if: ${{ !inputs.dry-run }}
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: supabase functions list --project-ref "$SUPABASE_PROJECT_REF"
 
       # MCP clients start with an unauthenticated initialize and need a 401 that points at the

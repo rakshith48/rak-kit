@@ -13,7 +13,8 @@ MINOR may: every breaking MINOR has a **Breaking** entry with the exact migratio
   `supabase-cli` (the CLI pinned to 2.116.0 through a commit-pinned setup-cli, and `ci-supabase`, which pulls the
   local stack from ghcr.io, then ECR, then Docker Hub) and `apt-install` (retries, then the Azure Ubuntu mirror). One
   reusable workflow, `deploy-supabase.yml`: migrations (optional), functions, an optional MCP discovery check, and a
-  dry run that changes nothing. Taken from Tempo's and GRak Reader's own workflows, behaviour unchanged.
+  dry run that changes nothing. Taken from Tempo's and GRak Reader's own workflows; adopting them changes no app's
+  behaviour beyond the optional checks it turns on (for GRak Reader: the MCP discovery check and the append-only logs).
 - CI lints the workflows and actions with actionlint and smoke-runs `changed-paths` and `supabase-cli`.
 
 Nothing in the Swift products changed: an app on 0.6.5 needs no bump.

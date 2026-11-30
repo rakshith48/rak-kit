@@ -14,6 +14,7 @@ runs:
       env:
         PACKAGES: ${{ inputs.packages }}
       run: |
+        set -f
         sudo=; [ "$(id -u)" = 0 ] || sudo=sudo
         apt_install() {
           $sudo apt-get -o Acquire::Retries=3 update -qq &&

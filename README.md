@@ -163,7 +163,7 @@ jobs:
     name: Changed paths
     runs-on: ubuntu-latest
     outputs:
-      functions: DOLLAR{{ fromJSON(steps.paths.outputs.areas).functions }}
+      functions: ${{ fromJSON(steps.paths.outputs.areas).functions }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -209,7 +209,7 @@ jobs:
       project-ref: <ref>
       mcp-function: mcp
     secrets:
-      SUPABASE_ACCESS_TOKEN: DOLLAR{{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
 ```
 
 Rak-kit's own CI lints these files with actionlint and runs `changed-paths` and `supabase-cli`

@@ -3,6 +3,20 @@
 One version line for every product in the repo. While apps are on 0.x, PATCH never breaks and
 MINOR may: every breaking MINOR has a **Breaking** entry with the exact migration.
 
+## Unreleased
+
+Changes are pushed straight to `main`; there are no pull requests (AGENTS.md rule 1).
+
+### Changed
+
+- `scripts/push-main.sh` (new) is how a change reaches `main`: it checks the commits are a straight line on
+  `origin/main`, carry `Thread:`, `Issue:` and `Tested:` trailers and hold no skip marker, and that main's head has no
+  failed check, then pushes without force.
+- CI: every push to `main` keeps its own run (a newer push no longer cancels an older push's run), and the workflow can
+  be run by hand.
+- `deploy-supabase.yml` and README "Shared CI": the example caller deploys on a push to `main` instead of a merged pull
+  request. The reusable workflow itself is unchanged, so no app needs a new pin.
+
 ## 0.10.1 (2026-11-30)
 
 The apps are shown to people as Reader and Fitness (formerly GRak Reader and Tempo).

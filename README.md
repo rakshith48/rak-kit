@@ -29,7 +29,7 @@ targets:
 
 A Swift package: `.package(url: "https://github.com/rakshith48/rak-kit", exact: "0.1.0")`, then
 `.product(name: "RakAuth", package: "rak-kit")`. Pin exactly: a generated project has no
-committed `Package.resolved`, so a range would float on CI. Upgrading is one PR per app that
+committed `Package.resolved`, so a range would float on CI. Upgrading is one commit per app that
 bumps the pin and runs that app's proofs.
 
 To change the kit and an app together, add a local checkout of rak-kit to the app's workspace:
@@ -140,7 +140,7 @@ environment. Password sign-in for seeded test accounts is `@_spi(Testing)`.
 Composite actions run as steps inside an app's own jobs, so they add no jobs and no billed
 minutes (a private repo bills every job rounded up to the minute). One reusable workflow does the
 deploy. The repo is public, so a private app repo can call both with nothing to configure. Pin a
-full commit, with its tag as a comment, and bump it in one PR per app:
+full commit, with its tag as a comment, and bump it in one commit per app:
 
 ```yaml
 - uses: rakshith48/rak-kit/.github/actions/deno-check@<commit> # v0.7.0
@@ -187,12 +187,13 @@ jobs:
       - uses: rakshith48/rak-kit/.github/actions/deno-check@<commit> # v0.7.0
 ```
 
-And its deploy, one job, on the merged PR and by hand:
+And its deploy, one job, on a push to `main` that touches the backend and by hand. GitHub starts
+no push run when the pushed head commit says `[ci skip]`, so an app that uses the marker
+dispatches the workflow itself after such a push:
 
 ```yaml
 on:
-  pull_request:
-    types: [closed]
+  push:
     branches: [main]
     paths: ["supabase/functions/**", "supabase/migrations/**", "supabase/config.toml", ".github/workflows/deploy-functions.yml"]
   workflow_dispatch:
@@ -203,7 +204,7 @@ permissions:
   contents: read
 jobs:
   deploy:
-    if: github.repository == 'owner/app' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true)
+    if: github.repository == 'owner/app'
     uses: rakshith48/rak-kit/.github/workflows/deploy-supabase.yml@<commit> # v0.7.0
     with:
       project-ref: <ref>
@@ -213,7 +214,7 @@ jobs:
 ```
 
 Rak-kit's own CI lints these files with actionlint and runs `changed-paths` and `supabase-cli`
-from the checkout on every PR.
+from the checkout on every push to `main`.
 
 ## What stays in each app
 

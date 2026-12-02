@@ -1,12 +1,12 @@
 # Reusable: deploy an app's Supabase backend from its main branch. Pending migrations first
 # (optional), then its edge functions, then an optional check that the MCP function answers an
 # unauthenticated initialize with the 401 MCP clients need. An app calls it from a workflow that
-# runs when a PR touching its backend merges (pull_request closed, so a "[ci skip]" squash subject
-# can't suppress it) and by hand:
+# runs when a push to main touches its backend, and by hand (a "[ci skip]" head commit suppresses
+# the push run, so an app that uses the marker dispatches the workflow after such a push):
 #
 #   jobs:
 #     deploy:
-#       if: github.repository == 'owner/app' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true)
+#       if: github.repository == 'owner/app'
 #       uses: rakshith48/rak-kit/.github/workflows/deploy-supabase.yml@<commit> # vX.Y.Z
 #       with:
 #         project-ref: <ref>

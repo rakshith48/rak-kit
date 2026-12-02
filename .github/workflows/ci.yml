@@ -4,15 +4,21 @@ name: CI
 # an app's Linux CI will; macOS runs them again and builds a sample adopter for iOS and watchOS
 # (generic device builds catch watchOS's 32-bit Int, which simulators and swift test don't).
 
+# Changes are pushed straight to main (AGENTS.md rule 1), so the push run is the check.
 on:
-  pull_request:
   push:
     branches: [main]
     tags: ["v*"]
+  # Only until the "Protect main" ruleset stops requiring checks on a pull request: the last
+  # pull requests still need them. It goes with the ruleset change.
+  pull_request:
+  workflow_dispatch:
 
+# Every push to main keeps its own run and verdict; only a pull request's newer push cancels
+# its older run.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

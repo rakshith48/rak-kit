@@ -6,7 +6,7 @@
 #
 #   jobs:
 #     deploy:
-#       if: github.repository == 'owner/app' 
+#       if: github.repository == 'owner/app'
 #       uses: rakshith48/rak-kit/.github/workflows/deploy-supabase.yml@<commit> # vX.Y.Z
 #       with:
 #         project-ref: <ref>

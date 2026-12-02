@@ -40,7 +40,8 @@ for commit in $(git rev-list --reverse "$before..$after"); do
   done
 done
 
-if git log --format=%B "$before..$after" | grep -qiE "$skip_marker"; then
+messages=$(git log --format=%B "$before..$after")
+if grep -qiE "$skip_marker" <<< "$messages"; then
   die "a commit message holds a skip marker ([ci skip] and the like): GitHub would start neither CI nor a deploy for this push. Reword it"
 fi
 

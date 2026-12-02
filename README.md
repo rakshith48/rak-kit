@@ -29,7 +29,7 @@ targets:
 
 A Swift package: `.package(url: "https://github.com/rakshith48/rak-kit", exact: "0.1.0")`, then
 `.product(name: "RakAuth", package: "rak-kit")`. Pin exactly: a generated project has no
-committed `Package.resolved`, so a range would float on CI. Upgrading is one PR per app that
+committed `Package.resolved`, so a range would float on CI. Upgrading is one commit per app that
 bumps the pin and runs that app's proofs.
 
 To change the kit and an app together, add a local checkout of rak-kit to the app's workspace:

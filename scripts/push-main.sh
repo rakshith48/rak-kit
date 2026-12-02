@@ -7,7 +7,9 @@
 #                                    fix or the revert of that failure
 # It refuses unless HEAD is origin/main plus your commits in a straight line (rebase first; no
 # merge commits), every one of them carries "Thread:", "Issue:" and "Tested:" trailers, and no
-# check on main's head has failed. A skip marker
+# check on main's head has failed. It runs scripts/check-public.sh first (files and history, your
+# commits and their messages included): the repository is public, and CI's copy of that check
+# only runs after the push, when a secret would already be out. A skip marker
 # ("[ci skip]" and the like) in any commit message is refused too: it would suppress CI.
 # Needs gh, signed in with access to rakshith48/rak-kit.
 set -euo pipefail
@@ -44,6 +46,8 @@ messages=$(git log --format=%B "$before..$after")
 if grep -qiE "$skip_marker" <<< "$messages"; then
   die "a commit message holds a skip marker ([ci skip] and the like): GitHub would start neither CI nor a deploy for this push. Reword it"
 fi
+
+scripts/check-public.sh || die "scripts/check-public.sh failed: something private is in the files or in a commit about to be pushed. Remove it from the commits themselves (amend or rebase; a later commit doesn't take it out of history) before pushing"
 
 failed=$(gh api "repos/$repo/commits/$before/check-runs?per_page=100" \
   --jq '[.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "action_required") | .name] | join(", ")') \

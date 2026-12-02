@@ -9,16 +9,12 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-  # Only until the "Protect main" ruleset stops requiring checks on a pull request: the last
-  # pull requests still need them. It goes with the ruleset change.
-  pull_request:
   workflow_dispatch:
 
-# Every push to main keeps its own run and verdict; only a pull request's newer push cancels
-# its older run.
+# Every push to main keeps its own run and verdict.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: read

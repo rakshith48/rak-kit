@@ -15,7 +15,9 @@ Apps own their values and pass them in.
    trailers `Thread: <Capy thread code>`, `Issue: <issue code>` and `Tested: <one line: what ran
    and its result>`. Push with `scripts/push-main.sh`, never a bare `git push`: it refuses a push
    that isn't `origin/main` plus your commits in a straight line, a commit without the trailers,
-   a skip marker (`[ci skip]` and the like would suppress CI) and a push onto a red `main`. CI
+   a skip marker (`[ci skip]` and the like would suppress CI), anything `scripts/check-public.sh`
+   catches (it runs before the push, because CI's copy runs only once the commit is public) and
+   a push onto a red `main`. CI
    runs on the push. Watch your commit's runs (`gh run list --commit <sha>`; in a Capy thread,
    `tools.capy.subscribe` to `workflow_run` on `main`); a red run is yours to fix forward or
    `git revert` at once, pushed with `scripts/push-main.sh --onto-red`. Nobody else pushes onto

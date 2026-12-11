@@ -137,10 +137,15 @@ environment. Password sign-in for seeded test accounts is `@_spi(Testing)`.
 
 ## Shared CI (GitHub Actions)
 
-Composite actions run as steps inside an app's own jobs, so they add no jobs and no billed
-minutes (a private repo bills every job rounded up to the minute). One reusable workflow does the
-deploy. The repo is public, so a private app repo can call both with nothing to configure. Pin a
-full commit, with its tag as a comment, and bump it in one commit per app:
+Composite actions run as steps inside an app's own jobs, so they add no jobs. One reusable
+workflow does the deploy. The repo is public, so a private app repo can call both with nothing to
+configure. Pin a full commit, with its tag as a comment, and bump it in one commit per app.
+
+GitHub Actions must cost nothing (2026-12-12): a private repository's jobs run only on a
+self-hosted runner (Rak's apps: `runs-on: [self-hosted, rak-mac]`, so the actions here must work
+on macOS with its bash 3.2 as well as on Linux; `apt-install` is Linux-only), and anything that must run while that machine is
+off runs from the public `rakshith48/rak-ops`, whose standard runners are free. The reusable
+deploy is called from there, with `repository` naming the private app and a read-only deploy key:
 
 ```yaml
 - uses: rakshith48/rak-kit/.github/actions/deno-check@<commit> # v0.7.0
@@ -153,7 +158,7 @@ full commit, with its tag as a comment, and bump it in one commit per app:
 | `.github/actions/deno-check` | Installs Deno, then `deno fmt --check`, `lint`, `check` and `test` in the functions folder, after an optional kit-sync check of the vendored modules | `working-directory` (`supabase/functions`), `check` (`**/*.ts`, bash globs without globstar), `test-args` (empty), `kit-dir` (empty skips), `deno-version` (`v2.x`) |
 | `.github/actions/supabase-cli` | The Supabase CLI at a pinned version through a commit-pinned `supabase/setup-cli`, plus `ci-supabase` on PATH: `ci-supabase db start` or `ci-supabase start -x …` pull the local stack from ghcr.io, then ECR, then Docker Hub | `version` (`2.116.0`) |
 | `.github/actions/apt-install` | `apt-get install` with retries and the Azure Ubuntu mirror as a fallback; root containers and the runner alike | `packages` |
-| `.github/workflows/deploy-supabase.yml` (`workflow_call`) | Deploys from `main`: pending migrations (`db push --include-all`), the functions, `functions list`, then an optional MCP discovery check (unauthenticated `initialize` gets the 401 naming its protected-resource metadata). `dry-run` checks the token and prints every command without changing anything. | `project-ref` (required), `migrations` (true), `functions` (empty: every `supabase/functions/<name>/index.ts` not starting with `_`), `no-verify-jwt` (names; empty when `config.toml` sets `verify_jwt`), `mcp-function` (empty skips), `ref` (`main`), `cli-version` (`2.116.0`), `dry-run` (false). Secret: `SUPABASE_ACCESS_TOKEN` (required) |
+| `.github/workflows/deploy-supabase.yml` (`workflow_call`) | Deploys from `main`: pending migrations (`db push --include-all`), the functions, `functions list`, then an optional MCP discovery check (unauthenticated `initialize` gets the 401 naming its protected-resource metadata). `dry-run` checks the token and prints every command without changing anything. | `project-ref` (required), `migrations` (true), `functions` (empty: every `supabase/functions/<name>/index.ts` not starting with `_`), `no-verify-jwt` (names; empty when `config.toml` sets `verify_jwt`), `mcp-function` (empty skips), `repository` (empty: the caller), `ref` (`main`), `cli-version` (`2.116.0`), `quiet` (false: true prints result and error lines only, for public logs), `dry-run` (false). Secrets: `SUPABASE_ACCESS_TOKEN` (required), `CHECKOUT_SSH_KEY` (a read-only deploy key of `repository`, when that is private) |
 
 An app's CI, path-gated so a change only pays for the jobs it can affect:
 

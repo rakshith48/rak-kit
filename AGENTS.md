@@ -22,13 +22,16 @@ Apps own their values and pass them in.
    `tools.capy.subscribe` to `workflow_run` on `main`); a red run is yours to fix forward or
    `git revert` at once, pushed with `scripts/push-main.sh --onto-red`. Nobody else pushes onto
    a red `main`.
-2. Packages never read `Bundle.main` or keep singletons; config comes in through initialisers
+2. GitHub Actions costs nothing: this public repo runs only on GitHub's standard runners, which are free
+   for public repositories. Never attach a self-hosted runner to it (anyone can open a pull request on a
+   public repo), and never add a larger or paid runner label.
+3. Packages never read `Bundle.main` or keep singletons; config comes in through initialisers
    (`AuthConfig.fromBundle` is a helper the app calls).
-3. Everything in `RakAuth` builds and tests on Linux. Apple-only code sits behind
+4. Everything in `RakAuth` builds and tests on Linux. Apple-only code sits behind
    `#if canImport(...)`. Watch devices are 32-bit `Int`: no literals or arithmetic beyond
    `Int32` in code the watch links.
-4. User-facing copy in the kit names no app. Apps map `AuthError.kind` to their own copy.
-5. Versioning: tags `v0.MINOR.PATCH` cover every product. Add a `CHANGELOG.md` entry with every
+5. User-facing copy in the kit names no app. Apps map `AuthError.kind` to their own copy.
+6. Versioning: tags `v0.MINOR.PATCH` cover every product. Add a `CHANGELOG.md` entry with every
    change; a breaking change bumps MINOR and says how to migrate. Apps pin an exact version.
 
 ## Build and test

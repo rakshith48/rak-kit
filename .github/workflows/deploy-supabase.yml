@@ -16,6 +16,11 @@
 #
 # The caller keeps the trigger, its path filter and a workflow-level concurrency group with
 # cancel-in-progress false: one deploy at a time, never cancelled mid-deploy.
+#
+# The job runs on ubuntu-latest in the caller's context, and a private repository's hosted jobs
+# bill. Rak's apps therefore call this from the public rakshith48/rak-ops, where standard runners
+# are free, and name the private app repository in `repository` with a read-only deploy key in
+# CHECKOUT_SSH_KEY.
 name: Deploy Supabase backend
 
 on:
@@ -55,6 +60,13 @@ on:
         required: false
         type: string
         default: ""
+      repository:
+        description: >-
+          The repository whose supabase/ folder to deploy (owner/name). Empty deploys the caller's
+          own. A private one needs its read-only deploy key in CHECKOUT_SSH_KEY.
+        required: false
+        type: string
+        default: ""
       ref:
         description: What to deploy. The merged state is what belongs in production.
         required: false
@@ -73,6 +85,13 @@ on:
         required: false
         type: string
         default: ""
+      quiet:
+        description: >-
+          Print only each command's result lines (and its error lines on failure), not the file
+          lists the CLI uploads: for a caller whose logs are public.
+        required: false
+        type: boolean
+        default: false
       dry-run:
         description: >-
           Check the token and print every command the deploy would run instead of running it:
@@ -86,6 +105,11 @@ on:
           A Supabase access token that can deploy to the project. No database password: the CLI
           creates a temporary login role through the Management API.
         required: true
+      CHECKOUT_SSH_KEY:
+        description: >-
+          A read-only deploy key of `repository`, for a private repository other than the caller.
+          Empty checks out with the job's own token.
+        required: false
 
 permissions:
   contents: read
@@ -112,7 +136,10 @@ jobs:
       # Pinned to a commit, like every step in this job.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.CHECKOUT_SSH_KEY }}
+          persist-credentials: false
 
       # Pinned to a commit (a moved tag could hand the deploy token to someone else's code).
       - uses: supabase/setup-cli@46f7f98c7f948ad727d22c1e67fab04c223a0520 # v3.0.0
@@ -168,7 +195,18 @@ jobs:
         if: inputs.migrations && !inputs.dry-run
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-        run: supabase db push --include-all --yes --project-ref "$SUPABASE_PROJECT_REF"
+          QUIET: ${{ inputs.quiet }}
+        run: |
+          set -euo pipefail
+          if [ "$QUIET" != true ]; then supabase db push --include-all --yes --project-ref "$SUPABASE_PROJECT_REF"; exit; fi
+          log="$RUNNER_TEMP/db-push.log"
+          if supabase db push --include-all --yes --project-ref "$SUPABASE_PROJECT_REF" > "$log" 2>&1; then
+            grep -E "^(Applying migration|Finished|Remote database is up to date)" "$log" || true
+          else
+            echo "::error::supabase db push failed"
+            grep -iE "error|failed" "$log" | head -20
+            exit 1
+          fi
 
       - name: Deploy functions
         if: steps.plan.outputs.functions != '' && !inputs.dry-run
@@ -176,12 +214,22 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           FUNCTIONS: ${{ steps.plan.outputs.functions }}
           NO_VERIFY_JWT: ${{ steps.plan.outputs.no_verify_jwt }}
+          QUIET: ${{ inputs.quiet }}
         run: |
           set -euo pipefail
+          log="$RUNNER_TEMP/functions-deploy.log"
           for fn in $FUNCTIONS; do
             flags=()
             [[ " $NO_VERIFY_JWT " == *" $fn "* ]] && flags+=(--no-verify-jwt)
-            supabase functions deploy "$fn" ${flags[@]+"${flags[@]}"} --project-ref "$SUPABASE_PROJECT_REF" --use-api
+            if [ "$QUIET" != true ]; then
+              supabase functions deploy "$fn" ${flags[@]+"${flags[@]}"} --project-ref "$SUPABASE_PROJECT_REF" --use-api
+            elif supabase functions deploy "$fn" ${flags[@]+"${flags[@]}"} --project-ref "$SUPABASE_PROJECT_REF" --use-api > "$log" 2>&1; then
+              echo "deployed $fn"
+            else
+              echo "::error::deploying $fn failed"
+              grep -iE "error|failed" "$log" | grep -v "Uploading asset" | head -20
+              exit 1
+            fi
           done
 
       - name: Show deployed versions

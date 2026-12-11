@@ -7,8 +7,17 @@ MINOR may: every breaking MINOR has a **Breaking** entry with the exact migratio
 
 Changes are pushed straight to `main`; there are no pull requests (AGENTS.md rule 1).
 
+### Added
+
+- `deploy-supabase.yml`: optional `repository` input and `CHECKOUT_SSH_KEY` secret, so a public repository (where
+  standard runners are free) can deploy a private app's backend with a read-only deploy key. Callers that omit them
+  deploy their own repository as before; no app needs a new pin. Optional `quiet` input prints only result and error
+  lines (no uploaded file lists), for callers whose logs are public.
+
 ### Changed
 
+- README "Shared CI": private repositories run their jobs on a self-hosted runner, so the composite actions must work
+  on macOS (bash 3.2) as well as Linux; deploys and other always-on work run from a public repository.
 - `scripts/push-main.sh` (new) is how a change reaches `main`: it checks the commits are a straight line on
   `origin/main`, carry `Thread:`, `Issue:` and `Tested:` trailers and hold no skip marker, and that main's head has no
   failed check, runs `scripts/check-public.sh` over the files and the history about to be pushed, then pushes without
